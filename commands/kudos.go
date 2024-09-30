@@ -2,6 +2,9 @@ package commands
 
 import (
 	"github.com/bwmarrin/discordgo"
+	//"database/sql"
+
+	_ "modernc.org/sqlite"
 )
 
 func HandleKudoChatCommandGroup(s *discordgo.Session, i *discordgo.InteractionCreate) {
@@ -39,5 +42,3 @@ func checkKudo(s *discordgo.Session, i *discordgo.InteractionCreate) {
 		},
 	})
 }
-
-func 
