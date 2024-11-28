@@ -6,6 +6,7 @@ import { TOKENS } from "./tokens.ts";
 import { KV } from "../../db.ts";
 import { Transaction } from "../../models/tokens.ts";
 import { CONFIG } from "../../config.ts";
+import { sleepAndDeleteReply } from "../helper/helper.ts";
 
 export default {
   subCommand: (subcommand: SlashCommandSubcommandBuilder) =>
@@ -71,5 +72,7 @@ export default {
         ephemeral: true,
       });
     }
+
+    await sleepAndDeleteReply(interaction, 2000);
   },
 };

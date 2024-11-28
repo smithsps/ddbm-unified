@@ -5,13 +5,14 @@ import {
 import { TOKENS } from "./tokens.ts";
 import { KV } from "../../db.ts";
 import { Transaction } from "../../models/tokens.ts";
+import { sleepAndDeleteReply } from "../helper/helper.ts";
 
 export default {
   subCommand: (subcommand: SlashCommandSubcommandBuilder) =>
     subcommand.setName("check").setDescription(
       "Check how many tokens you have.",
     ),
-    
+
   execute: async (interaction: ChatInputCommandInteraction) => {
     const iter = await KV.list<Transaction>({
       prefix: ["transactions", interaction.user.id],
@@ -39,5 +40,7 @@ export default {
       content: results,
       ephemeral: true,
     });
+
+    await sleepAndDeleteReply(interaction, 5000);
   },
 };

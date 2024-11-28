@@ -1,6 +1,7 @@
 import { Client, Collection, Events, GatewayIntentBits } from "discord.js";
 import ListOfCommands from "./commands/commands.ts";
 import { CONFIG } from "./config.ts";
+import { sleepAndDeleteReply } from "./commands/helper/helper.ts";
 
 const client = new Client({ intents: [GatewayIntentBits.Guilds] });
 
@@ -39,6 +40,8 @@ client.on(Events.InteractionCreate, async (interaction) => {
         ephemeral: true,
       });
     }
+
+    await sleepAndDeleteReply(interaction, 3000);
   }
 });
 

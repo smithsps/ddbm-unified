@@ -13,7 +13,7 @@ const rest = new REST().setToken(CONFIG.TOKEN);
 
 export default {
   data: new SlashCommandBuilder()
-    .setName("refresh-commands")
+    .setName("recycle-commands")
     .setDescription("Delete all commands and re-register them.")
     .setDefaultMemberPermissions(PermissionFlagsBits.Administrator),
 
