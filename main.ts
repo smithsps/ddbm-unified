@@ -1,5 +1,5 @@
 import { Client, Collection, Events, GatewayIntentBits } from "discord.js";
-import ListOfCommands, { deployCommands } from "./commands/commands.ts";
+import ListOfCommands from "./commands/commands.ts";
 import { CONFIG } from "./config.ts";
 
 const client = new Client({ intents: [GatewayIntentBits.Guilds] });

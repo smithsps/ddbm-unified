@@ -5,8 +5,9 @@ import {
   Routes,
   SlashCommandBuilder,
 } from "discord.js";
-import ListOfCommands, { deployCommands } from "../commands.ts";
+import ListOfCommands from "../commands.ts";
 import { CONFIG } from "../../config.ts";
+import { sleepAndDeleteReply } from "../helper/helper.ts";
 
 const rest = new REST().setToken(CONFIG.TOKEN);
 
@@ -25,11 +26,9 @@ export default {
 
     await interaction.editReply({ content: "Complete!" });
 
-    await new Promise((resolve) => setTimeout(resolve, 2000));
-    await interaction.deleteReply();
+    await sleepAndDeleteReply(interaction, 2000);
   },
 };
-
 
 const deployCommands = async () => {
   const commands = ListOfCommands.map((command) => command.data.toJSON());
