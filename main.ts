@@ -1,7 +1,6 @@
-import "jsr:@std/dotenv/load";
-
 import { Client, Collection, Events, GatewayIntentBits } from "discord.js";
 import ListOfCommands, { deployCommands } from "./commands/commands.ts";
+import { CONFIG } from "./config.ts";
 
 const client = new Client({ intents: [GatewayIntentBits.Guilds] });
 
@@ -43,4 +42,4 @@ client.on(Events.InteractionCreate, async (interaction) => {
   }
 });
 
-client.login(Deno.env.get("DISCORD_TOKEN"));
+await client.login(CONFIG.TOKEN);
