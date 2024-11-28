@@ -1,19 +1,18 @@
 import { Client, Collection, Events, GatewayIntentBits } from "discord.js";
-import ListOfCommands from "./commands/commands.ts";
+import ListOfCommands, { setupCommands } from "./commands/commands.ts";
 import { CONFIG } from "./config.ts";
 import { sleepAndDeleteReply } from "./commands/helper/helper.ts";
 import { deletePidFile, writePidFile } from "./pid.ts";
+import { LOG, setupLogger } from "./logger.ts";
+
+setupLogger();
 
 const client = new Client({ intents: [GatewayIntentBits.Guilds] });
 
-client.commands = new Collection();
-
-for (const command of ListOfCommands) {
-  client.commands.set(command.data.name, command);
-}
+setupCommands(client);
 
 client.once(Events.ClientReady, (readyClient) => {
-  console.log(`Ready! Logged in as ${readyClient.user.tag}`);
+  LOG.info(`Ready! Logged in as ${readyClient.user.tag}`);
 });
 
 client.on(Events.InteractionCreate, async (interaction) => {

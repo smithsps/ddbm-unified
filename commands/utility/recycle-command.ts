@@ -8,6 +8,7 @@ import {
 import ListOfCommands from "../commands.ts";
 import { CONFIG } from "../../config.ts";
 import { sleepAndDeleteReply } from "../helper/helper.ts";
+import { LOG } from "../../logger.ts";
 
 const rest = new REST().setToken(CONFIG.TOKEN);
 
@@ -34,7 +35,7 @@ const deployCommands = async () => {
   const commands = ListOfCommands.map((command) => command.data.toJSON());
 
   try {
-    console.log(
+    LOG.info(
       `Started refreshing ${commands.length} application (/) commands.`,
     );
 
@@ -43,7 +44,7 @@ const deployCommands = async () => {
       { body: commands },
     );
 
-    console.log(
+    LOG.info(
       `Successfully reloaded ${
         (data as unknown[]).length
       } application (/) commands.`,
