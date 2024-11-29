@@ -35,7 +35,7 @@ const deployCommands = async () => {
   const commands = ListOfCommands.map((command) => command.data.toJSON());
 
   try {
-    LOG.info(
+    LOG().info(
       `Started refreshing ${commands.length} application (/) commands.`,
     );
 
@@ -44,7 +44,7 @@ const deployCommands = async () => {
       { body: commands },
     );
 
-    LOG.info(
+    LOG().info(
       `Successfully reloaded ${
         (data as unknown[]).length
       } application (/) commands.`,

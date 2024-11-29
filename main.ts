@@ -12,7 +12,7 @@ const client = new Client({ intents: [GatewayIntentBits.Guilds] });
 setupCommands(client);
 
 client.once(Events.ClientReady, (readyClient) => {
-  LOG.info(`Ready! Logged in as ${readyClient.user.tag}`);
+  LOG().info(`Ready! Logged in as ${readyClient.user.tag}`);
 });
 
 client.on(Events.InteractionCreate, async (interaction) => {

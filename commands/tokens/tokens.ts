@@ -8,8 +8,18 @@ import checkToken from "./check-token.ts";
 import giveToken from "./give-token.ts";
 
 export const TOKENS: Token[] = [
-  { id: "streamer", name: "Streamer token", plural: "Streamer tokens" },
-  { id: "carry", name: "Carry token", plural: "Carry tokens" },
+  {
+    id: "streamer",
+    name: "📺 Streamer token",
+    plural: "📺 Streamer tokens",
+    dayLimit: 2,
+  },
+  {
+    id: "carry",
+    name: "⚔️ Carry token",
+    plural: "⚔️ Carry tokens",
+    dayLimit: 3,
+  },
 ];
 
 export default {

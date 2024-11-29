@@ -1,7 +1,7 @@
 import { ensureDirSync } from "https://deno.land/std@0.224.0/fs/mod.ts";
 import * as log from "https://deno.land/std@0.224.0/log/mod.ts";
 
-export let LOG: log.Logger;
+export const LOG = () => log.getLogger();
 
 export const setupLogger = () => {
   ensureDirSync("./logs");
@@ -24,6 +24,4 @@ export const setupLogger = () => {
       },
     },
   });
-
-  LOG = log.getLogger();
 };

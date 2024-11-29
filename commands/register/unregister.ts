@@ -27,7 +27,7 @@ export default {
         ephemeral: true,
       });
     } else {
-      LOG.error("Could not register user", interaction.user, member, role);
+      LOG().error("Could not register user", interaction.user, member, role);
       await interaction.reply({
         content: "There was an unexpected error, you were not unregistered.",
         ephemeral: true,

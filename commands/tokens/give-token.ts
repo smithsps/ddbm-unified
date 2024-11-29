@@ -3,10 +3,15 @@ import {
   SlashCommandSubcommandBuilder,
 } from "discord.js";
 import { TOKENS } from "./tokens.ts";
-import { KV } from "../../db.ts";
+import { KV, KvKeyArea } from "../../db.ts";
 import { Transaction } from "../../models/tokens.ts";
-import { notifyBotChannel, sleepAndDeleteReply } from "../helper/helper.ts";
+import {
+  checkRateLimit,
+  notifyBotChannel,
+  sleepAndDeleteReply,
+} from "../helper/helper.ts";
 import { LOG } from "../../logger.ts";
+import { incrementRateLimit } from "../helper/helper.ts";
 
 export default {
   subCommand: (subcommand: SlashCommandSubcommandBuilder) =>
@@ -36,7 +41,34 @@ export default {
     }
 
     const tokenType = interaction.options.getString("token", true);
-    const tokenName = TOKENS.find((t) => t.id === tokenType)!.name;
+    const token = TOKENS.find((t) => t.id === tokenType);
+
+    if (!token) {
+      LOG().error("Failed to parse invalid token", tokenType);
+      await interaction.reply({
+        content: `Failed: Invalid token type..`,
+        ephemeral: true,
+      });
+      return;
+    }
+
+    const check = await checkRateLimit(
+      token.id,
+      interaction.user.id,
+      token.dayLimit,
+    );
+    if (!check) {
+      LOG().info("Hit the rate limit", interaction.user.id, token);
+      await interaction.reply({
+        content:
+          `You have already given your maximum of ${token.plural} today. (${token.dayLimit}/${token.dayLimit})`,
+        ephemeral: true,
+      });
+      return;
+    }
+
+    await incrementRateLimit(token.id, interaction.user.id, 1);
+
     const transaction_id = crypto.randomUUID();
 
     const t: Transaction = {
@@ -50,22 +82,25 @@ export default {
     };
 
     const result = await KV.atomic().set([
-      "transactions",
+      KvKeyArea.TRANSACTIONS,
       target_user.id,
       transaction_id,
     ], t)
       .commit();
 
     if (result.ok) {
-      LOG.info("Successfully handled a transaction", t);
+      LOG().info("Successfully handled a transaction", t);
       await interaction.reply({
-        content: `Gave a ${tokenName} to ${target_user.toString()}`,
+        content: `Gave a ${token.name} to ${target_user.toString()}`,
         ephemeral: true,
       });
 
-      await notifyBotChannel(interaction.guild!, `<@${t.sender_user_id}> gave <@${t.user_id}> a ${tokenName}!`);
+      await notifyBotChannel(
+        interaction.guild!,
+        `<@${t.sender_user_id}> gave <@${t.user_id}> a ${token.name}!`,
+      );
     } else {
-      LOG.error("Unable to save transaction", t);
+      LOG().error("Unable to save transaction", t);
       await interaction.reply({
         content: "There was an unexpected error and your token was not given.",
         ephemeral: true,
