@@ -26,14 +26,14 @@ export default {
         content: "You will now get notifications from #bot-commands.",
         ephemeral: true,
       });
-
+    } else {
       LOG().error("Could not register user", interaction.user, member, role);
       await interaction.reply({
         content: "There was an unexpected error, you were not registered.",
         ephemeral: true,
       });
-
-      await sleepAndDeleteReply(interaction, 2000);
     }
+    
+    await sleepAndDeleteReply(interaction, 2000);
   },
 };

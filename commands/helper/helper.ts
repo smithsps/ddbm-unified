@@ -40,10 +40,10 @@ export const incrementRateLimit = async (
   const getTodayExpiryTime = () => {
     const hour = 60 * 60 * 1000;
 
-    let date = Date.parse(new Date().toISOString()) 
-    date = date - (8 * hour) // Get current PST day
-    date = date - date % (24 * hour) // Modulus to midnight
-    date = date + hour * (8 + 24) //PST (UTC-8 + 24hours)
+    let date = Date.parse(new Date().toISOString());
+    date = date - (8 * hour); // Get current PST day
+    date = date - date % (24 * hour); // Modulus to midnight
+    date = date + hour * (8 + 24); //PST (UTC-8 + 24hours)
 
     // Result is now 12AM PST in UTC
 
@@ -65,7 +65,7 @@ export const incrementRateLimit = async (
   LOG().debug("Setting ratelimit", rl);
 
   const r = await KV.atomic().check(existing).set(existing.key, rl).commit();
-  
+
   if (!r.ok) {
     LOG().error(`Failed to save ratelimit for ${id}`, rl);
   }

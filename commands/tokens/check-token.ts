@@ -26,7 +26,7 @@ export default {
     const pluralize = (token: Token): string => {
       if (amount == 1) return token.name;
       return token.plural;
-    }
+    };
 
     let results = "";
     let amount = 0;

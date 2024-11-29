@@ -49,6 +49,8 @@ export default {
         content: `Failed: Invalid token type..`,
         ephemeral: true,
       });
+
+      await sleepAndDeleteReply(interaction, 2000);
       return;
     }
 
@@ -64,6 +66,8 @@ export default {
           `You have already given your maximum of ${token.plural} today. (${token.dayLimit}/${token.dayLimit})`,
         ephemeral: true,
       });
+
+      await sleepAndDeleteReply(interaction, 2000);
       return;
     }
 
