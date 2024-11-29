@@ -5,8 +5,8 @@ import {
 import { TOKENS } from "./tokens.ts";
 import { KV } from "../../db.ts";
 import { Transaction } from "../../models/tokens.ts";
-import { CONFIG } from "../../config.ts";
-import { sleepAndDeleteReply } from "../helper/helper.ts";
+import { notifyBotChannel, sleepAndDeleteReply } from "../helper/helper.ts";
+import { LOG } from "../../logger.ts";
 
 export default {
   subCommand: (subcommand: SlashCommandSubcommandBuilder) =>
@@ -57,16 +57,15 @@ export default {
       .commit();
 
     if (result.ok) {
+      LOG.info("Successfully handled a transaction", t);
       await interaction.reply({
         content: `Gave a ${tokenName} to ${target_user.toString()}`,
         ephemeral: true,
       });
-      if (target_user.id != CONFIG.DISCORD_USER_ID) {
-        await target_user.send(
-          `${interaction.user.toString()} sent you a ${tokenName}`,
-        );
-      }
+
+      await notifyBotChannel(interaction.guild!, `<@${t.sender_user_id}> gave <@${t.user_id}> a ${tokenName}!`);
     } else {
+      LOG.error("Unable to save transaction", t);
       await interaction.reply({
         content: "There was an unexpected error and your token was not given.",
         ephemeral: true,

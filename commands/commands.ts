@@ -3,12 +3,16 @@ import recycleCommand from "./utility/recycle-command.ts";
 import deleteCommands from "./utility/delete-command.ts";
 import tokenAdmin from "./token-admin/token-admin.ts";
 import { Client, Collection } from "discord.js";
+import register from "./register/register.ts";
+import unregister from "./register/unregister.ts";
 
 const ListOfCommands = [
   tokens,
+  tokenAdmin,
   recycleCommand,
   deleteCommands,
-  tokenAdmin,
+  register,
+  unregister,
 ];
 
 export const setupCommands = (client: Client) => {
@@ -17,7 +21,6 @@ export const setupCommands = (client: Client) => {
   for (const command of ListOfCommands) {
     client.commands.set(command.data.name, command);
   }
-}
+};
 
 export default ListOfCommands;
-

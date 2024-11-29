@@ -4,7 +4,7 @@ import * as log from "https://deno.land/std@0.224.0/log/mod.ts";
 export let LOG: log.Logger;
 
 export const setupLogger = () => {
-    ensureDirSync("./logs")
+  ensureDirSync("./logs");
 
   log.setup({
     handlers: {
@@ -25,5 +25,5 @@ export const setupLogger = () => {
     },
   });
 
-  LOG = log.getLogger()
+  LOG = log.getLogger();
 };
