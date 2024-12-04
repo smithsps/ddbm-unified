@@ -1,5 +1,5 @@
-import { Client, Collection, Events, GatewayIntentBits } from "discord.js";
-import ListOfCommands, { setupCommands } from "./commands/commands.ts";
+import { Client, Events, GatewayIntentBits } from "discord.js";
+import { setupCommands } from "./commands/commands.ts";
 import { CONFIG } from "./config.ts";
 import { sleepAndDeleteReply } from "./commands/helper/helper.ts";
 import { deletePidFile, writePidFile } from "./pid.ts";

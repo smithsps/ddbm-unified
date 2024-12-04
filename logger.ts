@@ -1,5 +1,5 @@
-import { ensureDirSync } from "https://deno.land/std@0.224.0/fs/mod.ts";
-import * as log from "https://deno.land/std@0.224.0/log/mod.ts";
+import { ensureDirSync } from "jsr:@std/fs";
+import * as log from "jsr:@std/log";
 
 export const LOG = () => log.getLogger();
 

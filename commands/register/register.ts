@@ -33,7 +33,7 @@ export default {
         ephemeral: true,
       });
     }
-    
+
     await sleepAndDeleteReply(interaction, 2000);
   },
 };

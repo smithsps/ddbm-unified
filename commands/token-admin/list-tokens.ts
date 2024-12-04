@@ -2,9 +2,9 @@ import {
   ChatInputCommandInteraction,
   SlashCommandSubcommandBuilder,
 } from "discord.js";
-import { KV } from "../../db.ts";
+import { KV, KvKeyArea } from "../../db.ts";
 import { Transaction } from "../../models/tokens.ts";
-import { format } from "@std/datetime/format";
+import { format } from "jsr:@std/datetime";
 
 export default {
   subCommand: (subcommand: SlashCommandSubcommandBuilder) =>
@@ -22,11 +22,11 @@ export default {
     let iter;
     if (target_user) {
       iter = await KV.list<Transaction>({
-        prefix: ["transactions", target_user.id],
+        prefix: [KvKeyArea.TRANSACTIONS, target_user.id],
       });
     } else {
       iter = await KV.list<Transaction>({
-        prefix: ["transactions"],
+        prefix: [KvKeyArea.TRANSACTIONS],
       });
     }
 
@@ -37,7 +37,7 @@ export default {
 
     transactions.sort((a, b) => Number(b.createdAt) - Number(a.createdAt));
 
-    transactions = transactions.splice(0, 50);
+    transactions = transactions.splice(0, 20);
 
     let results = "Tokens Log:";
 

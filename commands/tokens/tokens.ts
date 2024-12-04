@@ -12,7 +12,7 @@ export const TOKENS: Token[] = [
     id: "streamer",
     name: "📺 Streamer token",
     plural: "📺 Streamer tokens",
-    dayLimit: 2,
+    dayLimit: 3,
   },
   {
     id: "carry",
