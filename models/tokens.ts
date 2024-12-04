@@ -2,7 +2,12 @@ export interface Token {
   id: string;
   name: string;
   plural: string;
-  dayLimit: number;
+  limits: TokenLimit;
+}
+
+export interface TokenLimit {
+  daily?: number;
+  weekly?: number;
 }
 
 export interface Transaction {

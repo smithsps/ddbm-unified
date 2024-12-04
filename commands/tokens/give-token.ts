@@ -5,13 +5,13 @@ import {
 import { TOKENS } from "./tokens.ts";
 import { KV, KvKeyArea } from "../../db.ts";
 import { Transaction } from "../../models/tokens.ts";
-import {
-  checkRateLimit,
-  notifyBotChannel,
-  sleepAndDeleteReply,
-} from "../helper/helper.ts";
+import { notifyBotChannel, sleepAndDeleteReply } from "../helper/helper.ts";
 import { LOG } from "../../logger.ts";
-import { incrementRateLimit } from "../helper/helper.ts";
+import {
+  checkTokenRateLimit,
+  incrementRateLimit,
+} from "../helper/ratelimts.ts";
+import { convertToUtc, getUtcNow } from "../helper/date.ts";
 
 export default {
   subCommand: (subcommand: SlashCommandSubcommandBuilder) =>
@@ -54,24 +54,22 @@ export default {
       return;
     }
 
-    const check = await checkRateLimit(
+    const [check, currentUsed, tokenLimit, period] = await checkTokenRateLimit(
       token.id,
       interaction.user.id,
-      token.dayLimit,
+      token.limits,
     );
     if (!check) {
       LOG().info("Hit the rate limit", interaction.user.id, token);
       await interaction.reply({
         content:
-          `You have already given your maximum of ${token.plural} today. (${token.dayLimit}/${token.dayLimit})`,
+          `You have already given your maximum of ${token.plural} ${period}. (${currentUsed}/${tokenLimit})`,
         ephemeral: true,
       });
 
       await sleepAndDeleteReply(interaction, 2000);
       return;
     }
-
-    await incrementRateLimit(token.id, interaction.user.id, 1);
 
     const transaction_id = crypto.randomUUID();
 
@@ -82,7 +80,7 @@ export default {
       sender_user_id: interaction.user.id,
       token: tokenType,
       amount: 1,
-      createdAt: Date.now(),
+      createdAt: getUtcNow(),
     };
 
     const result = await KV.atomic().set([

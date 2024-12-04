@@ -1,10 +1,11 @@
 import { Client, Events, GatewayIntentBits } from "discord.js";
 import { setupCommands } from "./commands/commands.ts";
-import { CONFIG } from "./config.ts";
+import { checkConfig, CONFIG } from "./config.ts";
 import { sleepAndDeleteReply } from "./commands/helper/helper.ts";
 import { deletePidFile, writePidFile } from "./pid.ts";
 import { LOG, setupLogger } from "./logger.ts";
 
+checkConfig();
 setupLogger();
 
 const client = new Client({ intents: [GatewayIntentBits.Guilds] });
