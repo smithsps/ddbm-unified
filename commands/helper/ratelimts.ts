@@ -1,7 +1,5 @@
-import { KV, KvKeyArea } from "../../db.ts";
-import { RateLimit, TokenLimit, Transaction } from "../../models/tokens.ts";
-import { LOG } from "../../logger.ts";
-import { TOKENS } from "../tokens/tokens.ts";
+import { DbTransactions } from "../../db/transactions.ts";
+import { TokenLimit } from "../../models/tokens.ts";
 import {
   convertToUtc,
   getBeginningOfToday,
@@ -13,14 +11,15 @@ export const checkTokenRateLimit = async (
   userId: string,
   limits: TokenLimit,
 ): Promise<[boolean, number, number, string]> => {
-  const iter = await KV.list<Transaction>({
-    prefix: ["transactions"],
-  });
+    const getTransactions = DbTransactions.GetTransactionsByUser(
+      userId
+    );
 
-  const transactionsAll: Transaction[] = [];
-  for await (const { value } of iter) {
-    transactionsAll.push(value);
+  if (!getTransactions.ok) {
+    return [false, -1, -1, "error"];
   }
+
+  const transactionsAll = getTransactions.value;
 
   const transactions = transactionsAll.filter((t) =>
     t.token === id && t.sender_user_id === userId

@@ -2,9 +2,9 @@ import {
   ChatInputCommandInteraction,
   SlashCommandSubcommandBuilder,
 } from "discord.js";
-import { KV, KvKeyArea } from "../../db.ts";
 import { Transaction } from "../../models/tokens.ts";
 import { format } from "jsr:@std/datetime";
+import { DbTransactions } from "../../db/transactions.ts";
 
 export default {
   subCommand: (subcommand: SlashCommandSubcommandBuilder) =>
@@ -13,27 +13,33 @@ export default {
     ).addUserOption((option) =>
       option.setName("user").setDescription(
         "The user receieving the token.",
-      ).setRequired(false)
+      ).setRequired(true)
     ),
 
   execute: async (interaction: ChatInputCommandInteraction) => {
     const target_user = interaction.options.getUser("user");
 
-    let iter;
-    if (target_user) {
-      iter = await KV.list<Transaction>({
-        prefix: [KvKeyArea.TRANSACTIONS, target_user.id],
+    if (!target_user) {
+      await interaction.reply({
+        content: "There was an unexpected error.",
+        ephemeral: true,
       });
-    } else {
-      iter = await KV.list<Transaction>({
-        prefix: [KvKeyArea.TRANSACTIONS],
-      });
+
+      return;
     }
 
-    let transactions: Transaction[] = [];
-    for await (const { value } of iter) {
-      transactions.push(value);
+    const result = DbTransactions.GetTransactionsByUser(target_user.id);
+
+    if (!result.ok) {
+      await interaction.reply({
+        content: "There was an unexpected error.",
+        ephemeral: true,
+      });
+
+      return;
     }
+
+    let transactions: Transaction[] = result.value;
 
     transactions.sort((a, b) => Number(b.createdAt) - Number(a.createdAt));
 

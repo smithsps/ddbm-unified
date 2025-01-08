@@ -1,7 +1,7 @@
 {
   "tasks": {
-    "dev": "deno run -A --unstable-kv main.ts",
-    "build": "deno compile -A --unstable-kv main.ts",
+    "dev": "deno run -A main.ts",
+    "build": "deno compile -A main.ts",
     "deploy": "deno task build && ./deploy.sh"
   },
   "imports": {

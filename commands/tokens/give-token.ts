@@ -3,15 +3,12 @@ import {
   SlashCommandSubcommandBuilder,
 } from "discord.js";
 import { TOKENS } from "./tokens.ts";
-import { KV, KvKeyArea } from "../../db.ts";
 import { Transaction } from "../../models/tokens.ts";
 import { notifyBotChannel, sleepAndDeleteReply } from "../helper/helper.ts";
 import { LOG } from "../../logger.ts";
-import {
-  checkTokenRateLimit,
-  incrementRateLimit,
-} from "../helper/ratelimts.ts";
-import { convertToUtc, getUtcNow } from "../helper/date.ts";
+import { checkTokenRateLimit } from "../helper/ratelimts.ts";
+import { getUtcNow } from "../helper/date.ts";
+import { DbTransactions } from "../../db/transactions.ts";
 
 export default {
   subCommand: (subcommand: SlashCommandSubcommandBuilder) =>
@@ -83,12 +80,7 @@ export default {
       createdAt: getUtcNow(),
     };
 
-    const result = await KV.atomic().set([
-      KvKeyArea.TRANSACTIONS,
-      target_user.id,
-      transaction_id,
-    ], t)
-      .commit();
+    const result = DbTransactions.AddTransaction(t);
 
     if (result.ok) {
       LOG().info("Successfully handled a transaction", t);

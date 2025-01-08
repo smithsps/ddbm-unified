@@ -21,5 +21,5 @@ sshpass -p "$SSH_PASSWORD" ssh "$REMOTE_USER@$REMOTE_HOST" << 'EOF'
     mv "./ddbm-bot_new" "./ddbm-bot"
     
     echo "Restarting Bot"
-    nohup ./ddbm-bot > log.txt 2>&1 &
+    nohup ./ddbm-bot > logs/console.txt 2>&1 &
 EOF

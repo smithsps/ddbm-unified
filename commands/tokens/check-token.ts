@@ -3,9 +3,9 @@ import {
   SlashCommandSubcommandBuilder,
 } from "discord.js";
 import { TOKENS } from "./tokens.ts";
-import { KV } from "../../db.ts";
-import { Token, Transaction } from "../../models/tokens.ts";
+import { Token } from "../../models/tokens.ts";
 import { sleepAndDeleteReply } from "../helper/helper.ts";
+import { DbTransactions } from "../../db/transactions.ts";
 
 export default {
   subCommand: (subcommand: SlashCommandSubcommandBuilder) =>
@@ -14,14 +14,22 @@ export default {
     ),
 
   execute: async (interaction: ChatInputCommandInteraction) => {
-    const iter = await KV.list<Transaction>({
-      prefix: ["transactions", interaction.user.id],
-    });
+    const getTransactions = DbTransactions.GetTransactionsByUser(
+      interaction.user.id,
+    );
 
-    const transactions: Transaction[] = [];
-    for await (const { value } of iter) {
-      transactions.push(value);
+    if (!getTransactions.ok) {
+      await interaction.reply({
+        content: "There was an unexpected error.",
+        ephemeral: true,
+      });
+
+      await sleepAndDeleteReply(interaction, 2000);
+
+      return;
     }
+
+    const transactions = getTransactions.value;
 
     const pluralize = (token: Token): string => {
       if (amount == 1) return token.name;

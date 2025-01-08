@@ -4,6 +4,7 @@ import { checkConfig, CONFIG } from "./config.ts";
 import { sleepAndDeleteReply } from "./commands/helper/helper.ts";
 import { deletePidFile, writePidFile } from "./pid.ts";
 import { LOG, setupLogger } from "./logger.ts";
+import { DB } from "./db/db.ts";
 
 checkConfig();
 setupLogger();
@@ -51,5 +52,6 @@ await client.login(CONFIG.TOKEN);
 writePidFile();
 Deno.addSignalListener("SIGINT", () => {
   deletePidFile();
+  DB.close();
   Deno.exit();
 });
