@@ -5,10 +5,12 @@ import tokenAdmin from "./token-admin/token-admin.ts";
 import { Client, Collection } from "discord.js";
 import register from "./register/register.ts";
 import unregister from "./register/unregister.ts";
+import giveToken from "./tokens/give-token.ts";
 
 const ListOfCommands = [
   tokens,
   tokenAdmin,
+  giveToken,
   recycleCommand,
   deleteCommands,
   register,

@@ -9,17 +9,26 @@ import giveToken from "./give-token.ts";
 
 export const TOKENS: Token[] = [
   {
-    id: "streamer",
-    name: "📺 Streamer token",
-    plural: "📺 Streamer tokens",
+    id: "carry",
+    name: "⚔️ Carry token",
+    plural: "⚔️ Carry tokens",
     limits: {
       daily: 3,
     },
   },
   {
-    id: "carry",
-    name: "⚔️ Carry token",
-    plural: "⚔️ Carry tokens",
+    id: "leader",
+    name: "👑 Leader token",
+    plural: "👑 Leader tokens",
+    limits: {
+      daily: 1,
+      weekly: 3,
+    },
+  },
+  {
+    id: "streamer",
+    name: "📺 Streamer token",
+    plural: "📺 Streamer tokens",
     limits: {
       daily: 3,
     },
@@ -39,16 +48,11 @@ export default {
   data: new SlashCommandBuilder()
     .setName("token")
     .setDescription("Give and recieve tokens from others.")
-    .addSubcommand(giveToken.subCommand)
     .addSubcommand(checkToken.subCommand)
     .setDefaultMemberPermissions(PermissionFlagsBits.UseApplicationCommands),
 
   async execute(interaction: ChatInputCommandInteraction) {
     switch (interaction.options.getSubcommand()) {
-      case "give": {
-        await giveToken.execute(interaction);
-        break;
-      }
       case "check":
       default: {
         await checkToken.execute(interaction);

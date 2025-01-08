@@ -1,7 +1,7 @@
 import { Database } from "jsr:@db/sqlite@0.12";
 
 // export const KV = await Deno.openKv("./bot.db");
-export const DB = new Database("./db/bot.db", { int64: true });
+export const DB = new Database("./bot.db", { int64: true });
 
 // export enum KvKeyArea {
 //   TRANSACTIONS = "transactions",

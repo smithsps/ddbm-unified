@@ -54,6 +54,6 @@ export default {
       ephemeral: true,
     });
 
-    await sleepAndDeleteReply(interaction, 5000);
+    await sleepAndDeleteReply(interaction, 10000);
   },
 };

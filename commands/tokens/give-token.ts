@@ -1,6 +1,6 @@
 import {
   ChatInputCommandInteraction,
-  SlashCommandSubcommandBuilder,
+  SlashCommandBuilder,
 } from "discord.js";
 import { TOKENS } from "./tokens.ts";
 import { Transaction } from "../../models/tokens.ts";
@@ -11,20 +11,21 @@ import { getUtcNow } from "../helper/date.ts";
 import { DbTransactions } from "../../db/transactions.ts";
 
 export default {
-  subCommand: (subcommand: SlashCommandSubcommandBuilder) =>
-    subcommand.setName("give").setDescription("Gift a token to a user.")
-      .addUserOption((option) =>
-        option.setName("user").setDescription(
-          "The user receieving the token.",
-        ).setRequired(true)
+  data: new SlashCommandBuilder()
+    .setName("give")
+    .setDescription("Gift a token to a user.")
+    .addUserOption((option) =>
+      option.setName("user").setDescription(
+        "The user receieving the token.",
+      ).setRequired(true)
+    )
+    .addStringOption((option) =>
+      option.setName("token").setDescription(
+        "The token type you're giving.",
+      ).setRequired(true).addChoices(
+        TOKENS.map((t) => ({ name: t.name, value: t.id })),
       )
-      .addStringOption((option) =>
-        option.setName("token").setDescription(
-          "The token type you're giving.",
-        ).setRequired(true).addChoices(
-          TOKENS.map((t) => ({ name: t.name, value: t.id })),
-        )
-      ),
+    ),
 
   execute: async (interaction: ChatInputCommandInteraction) => {
     const target_user = interaction.options.getUser("user", true);
