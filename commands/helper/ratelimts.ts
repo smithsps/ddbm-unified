@@ -7,26 +7,24 @@ import {
 } from "./date.ts";
 
 export const checkTokenRateLimit = async (
-  id: string,
+  token: string,
   userId: string,
   limits: TokenLimit,
 ): Promise<[boolean, number, number, string]> => {
-    const getTransactions = DbTransactions.GetTransactionsByUser(
-      userId
-    );
+  const yesterday = convertToUtc(getBeginningOfToday());
+  const lastWeek = convertToUtc(getBeginningOfWeek());
+
+  const getTransactions = DbTransactions.GetTransactionsSentByUserTokenDate(
+    userId,
+    token,
+    lastWeek,
+  );
 
   if (!getTransactions.ok) {
     return [false, -1, -1, "error"];
   }
 
-  const transactionsAll = getTransactions.value;
-
-  const transactions = transactionsAll.filter((t) =>
-    t.token === id && t.sender_user_id === userId
-  );
-
-  const yesterday = convertToUtc(getBeginningOfToday());
-  const lastWeek = convertToUtc(getBeginningOfWeek());
+  const transactions = getTransactions.value;
 
   if (limits.daily) {
     const dailyTotal = transactions.filter((t) => t.createdAt > yesterday)

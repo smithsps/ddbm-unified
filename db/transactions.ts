@@ -31,8 +31,23 @@ export class DbTransactions {
       ).all<Transaction>(user_id)
     );
   }
-}
 
+  public static GetTransactionsSentByUserTokenDate(
+    user_id: string,
+    token: string,
+    datetime: number,
+  ): Result<Transaction[]> {
+    return wrap(() =>
+      DB.prepare(
+        `
+          SELECT id, user_id, sender_user_id, token, amount, source, createdAt
+          FROM transactions
+          WHERE sender_user_id = ? AND token = ? AND createdAt > ?
+        `,
+      ).all<Transaction>(user_id, token, datetime)
+    );
+  }
+}
 
 // // Transfer all records to SQLITE
 // const iter = KV.list<Transaction>({

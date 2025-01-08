@@ -19,4 +19,3 @@ DB.exec(`
     createdAt INTEGER
   )
 `);
-
