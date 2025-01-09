@@ -1,5 +1,5 @@
 import { Result, wrap } from "../models/result.ts";
-import { Transaction } from "../models/tokens.ts";
+import { TokenUserTotal, Transaction } from "../models/tokens.ts";
 import { DB } from "./db.ts";
 
 export class DbTransactions {
@@ -45,6 +45,20 @@ export class DbTransactions {
           WHERE sender_user_id = ? AND token = ? AND createdAt > ?
         `,
       ).all<Transaction>(user_id, token, datetime)
+    );
+  }
+
+  public static GetTokenTotals(token: string): Result<TokenUserTotal[]> {
+    return wrap(() =>
+      DB.prepare(
+        `
+          SELECT token, user_id, SUM(amount) as total
+          FROM transactions
+          WHERE token = ?
+          GROUP BY token, user_id
+          ORDER BY SUM(amount) desc
+        `,
+      ).all<TokenUserTotal>(token)
     );
   }
 }

@@ -6,6 +6,7 @@ import {
 import { Token } from "../../models/tokens.ts";
 import checkToken from "./check-token.ts";
 import giveToken from "./give-token.ts";
+import leaderboard from "./leaderboard.ts";
 
 export const TOKENS: Token[] = [
   {
@@ -49,10 +50,15 @@ export default {
     .setName("token")
     .setDescription("Give and recieve tokens from others.")
     .addSubcommand(checkToken.subCommand)
+    .addSubcommand(leaderboard.subCommand)
     .setDefaultMemberPermissions(PermissionFlagsBits.UseApplicationCommands),
 
   async execute(interaction: ChatInputCommandInteraction) {
     switch (interaction.options.getSubcommand()) {
+      case "leaderboard":
+        await leaderboard.execute(interaction);
+        break;
+      
       case "check":
       default: {
         await checkToken.execute(interaction);

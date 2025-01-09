@@ -20,9 +20,8 @@ export interface Transaction {
   createdAt: number;
 }
 
-export interface RateLimit {
-  id: string;
-  userId: string;
-  expireDate: number;
-  currentCount: number;
+export interface TokenUserTotal {
+  token: string;
+  user_id: string;
+  total: string;
 }

@@ -1,7 +1,4 @@
-import {
-  ChatInputCommandInteraction,
-  SlashCommandBuilder,
-} from "discord.js";
+import { ChatInputCommandInteraction, SlashCommandBuilder } from "discord.js";
 import { TOKENS } from "./tokens.ts";
 import { Transaction } from "../../models/tokens.ts";
 import { notifyBotChannel, sleepAndDeleteReply } from "../helper/helper.ts";
