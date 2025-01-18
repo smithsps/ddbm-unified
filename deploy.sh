@@ -1,8 +1,9 @@
 #!/bin/bash
 
+source .env
+
 REMOTE_HOST="10.0.0.6"
 REMOTE_USER="ddbmdiscordbot"
-SSH_PASSWORD="REDACTED"
 
 sshpass -p "$SSH_PASSWORD" scp "./ddbm-bot" "$REMOTE_USER@$REMOTE_HOST:~/ddbm-bot_new"
 sshpass -p "$SSH_PASSWORD" scp "./.env" "$REMOTE_USER@$REMOTE_HOST:~/.env"
