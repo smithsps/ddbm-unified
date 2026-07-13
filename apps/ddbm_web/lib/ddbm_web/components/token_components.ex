@@ -191,7 +191,8 @@ defmodule DdbmWeb.TokenComponents do
     ~H"""
     <%= if @user.discord_avatar do %>
       <img
-        src={@user.discord_avatar}}
+        src={@user.discord_avatar}
+        }
         alt={@user.discord_username}
         class={[@size_classes, "rounded-full ring-2 ring-primary/30", @class]}
       />
@@ -202,7 +203,7 @@ defmodule DdbmWeb.TokenComponents do
         "flex items-center justify-center text-primary-content font-bold",
         @class
       ]}>
-        {String.first(@user)}
+        {String.first(@user.discord_username || "?")}
       </div>
     <% end %>
     """
@@ -230,7 +231,10 @@ defmodule DdbmWeb.TokenComponents do
       "hover:shadow-lg transition-all",
       @class
     ]}>
-      <div class="tooltip tooltip-bottom flex items-center justify-between px-2" data-tip={[@token_def.name]}>
+      <div
+        class="tooltip tooltip-bottom flex items-center justify-between px-2"
+        data-tip={[@token_def.name]}
+      >
         <span class="text-4xl">{@token_def.icon}</span>
         <span class="text-3xl font-bold text-base-content">{@balance}</span>
       </div>

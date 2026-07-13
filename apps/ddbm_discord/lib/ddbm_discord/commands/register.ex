@@ -43,7 +43,7 @@ defmodule DdbmDiscord.Commands.Register do
   end
 
   defp add_role(guild_id, user_id, role_id) do
-    case Nostrum.Api.Guild.add_member_role(guild_id, user_id, role_id) do
+    case DdbmDiscord.DiscordApi.add_member_role(guild_id, user_id, role_id) do
       {:ok} -> :ok
       {:error, reason} -> {:error, reason}
     end

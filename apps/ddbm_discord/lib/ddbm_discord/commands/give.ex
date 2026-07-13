@@ -10,7 +10,7 @@ defmodule DdbmDiscord.Commands.Give do
   alias Ddbm.Discord
   alias DdbmDiscord.Helpers.Interaction, as: Helper
   alias Nostrum.Cache.UserCache
-  alias Nostrum.Api.Guild
+  alias DdbmDiscord.DiscordApi
 
   def execute(interaction) do
     sender_id = to_string(interaction.member.user_id)
@@ -96,7 +96,7 @@ defmodule DdbmDiscord.Commands.Give do
       case UserCache.get(user_id) do
         {:ok, user} ->
           # Got user from cache, now fetch guild member for nickname
-          case Guild.member(interaction.guild_id, user_id) do
+          case DiscordApi.guild_member(interaction.guild_id, user_id) do
             {:ok, member} ->
               attrs = %{
                 discord_id: to_string(user.id),
@@ -125,7 +125,7 @@ defmodule DdbmDiscord.Commands.Give do
 
         {:error, _} ->
           # User not in cache, fetch full member from API
-          case Guild.member(interaction.guild_id, user_id) do
+          case DiscordApi.guild_member(interaction.guild_id, user_id) do
             {:ok, member} ->
               user = member.user
 

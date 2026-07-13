@@ -1,0 +1,60 @@
+defmodule Ddbm.Betting.Match do
+  @moduledoc """
+  A wager the community bets on.
+
+  State machine: `open -> locked -> resolved`, with `canceled` reachable from
+  any pre-resolved state. A "pending confirmation" resolution is represented as
+  `state: "locked"` with `outcome` and `resolved_by` set but `confirmed_by` nil
+  (used when the resolver has a stake and needs a second party to confirm).
+  """
+
+  use Ecto.Schema
+  import Ecto.Changeset
+
+  @states ~w(open locked resolved canceled)
+  @outcomes ~w(win lose)
+
+  @type t :: %__MODULE__{}
+
+  schema "matches" do
+    field :guild_id, :string
+    field :title, :string
+    field :subject_discord_id, :string
+    field :created_by, :string
+    field :state, :string, default: "open"
+    field :outcome, :string
+    field :locks_at, :utc_datetime
+    field :resolved_by, :string
+    field :confirmed_by, :string
+    field :discord_message_id, :string
+    field :discord_thread_id, :string
+
+    has_many :bets, Ddbm.Betting.Bet
+
+    timestamps(type: :utc_datetime)
+  end
+
+  def states, do: @states
+  def outcomes, do: @outcomes
+
+  @doc false
+  def create_changeset(match, attrs) do
+    match
+    |> cast(attrs, [:guild_id, :title, :subject_discord_id, :created_by, :state, :locks_at])
+    |> validate_required([:guild_id, :title, :created_by, :state, :locks_at])
+    |> validate_inclusion(:state, @states)
+  end
+
+  @doc false
+  def state_changeset(match, attrs) do
+    match
+    |> cast(attrs, [:state, :outcome, :resolved_by, :confirmed_by])
+    |> validate_inclusion(:state, @states)
+    |> validate_inclusion(:outcome, @outcomes)
+  end
+
+  @doc false
+  def discord_changeset(match, attrs) do
+    cast(match, attrs, [:discord_message_id, :discord_thread_id])
+  end
+end

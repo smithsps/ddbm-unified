@@ -59,7 +59,10 @@ defmodule Ddbm.Workers.DiscordMemberSyncWorker do
     Discord.upsert_members(members_data)
 
     cached_count = Discord.count_members(guild_id)
-    Logger.info("Discord member sync complete. #{cached_count} members cached from #{length(all_members)} total.")
+
+    Logger.info(
+      "Discord member sync complete. #{cached_count} members cached from #{length(all_members)} total."
+    )
 
     {:ok, cached_count}
   end

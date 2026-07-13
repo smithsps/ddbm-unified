@@ -6,7 +6,7 @@ defmodule DdbmDiscord.CommandSyncer do
   use GenServer
   require Logger
 
-  alias Nostrum.Api.ApplicationCommand
+  alias DdbmDiscord.DiscordApi
 
   def start_link(opts) do
     GenServer.start_link(__MODULE__, opts, name: __MODULE__)
@@ -27,13 +27,16 @@ defmodule DdbmDiscord.CommandSyncer do
 
   defp sync_commands do
     guild_id = Application.get_env(:ddbm_discord, :guild_id)
+    # Passed explicitly: Nostrum's default (`Me.get().id`) is nil until the
+    # gateway finishes READY, which races our startup timer.
+    app_id = Application.get_env(:ddbm_discord, :app_id)
 
-    if guild_id do
+    if guild_id && app_id do
       commands = DdbmDiscord.Commands.all()
 
       Logger.info("Syncing #{length(commands)} slash commands to guild #{guild_id}...")
 
-      case ApplicationCommand.bulk_overwrite_guild_commands(guild_id, commands) do
+      case DiscordApi.bulk_overwrite_guild_commands(app_id, guild_id, commands) do
         {:ok, registered} ->
           Logger.info("Successfully registered #{length(registered)} slash commands")
 
@@ -41,7 +44,9 @@ defmodule DdbmDiscord.CommandSyncer do
           Logger.error("Failed to register slash commands: #{inspect(error)}")
       end
     else
-      Logger.warning("DISCORD_GUILD_ID not configured, skipping slash command registration")
+      Logger.warning(
+        "DISCORD_GUILD_ID or DISCORD_APP_ID not configured, skipping slash command registration"
+      )
     end
   end
 end

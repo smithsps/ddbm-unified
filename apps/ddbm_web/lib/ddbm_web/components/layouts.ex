@@ -42,7 +42,10 @@ defmodule DdbmWeb.Layouts do
           <div class="flex items-center justify-between h-16">
             <%!-- Logo --%>
             <div class="flex items-center gap-6">
-              <.link navigate="/" class="flex items-center gap-2 text-base-content hover:text-primary transition-colors">
+              <.link
+                navigate="/"
+                class="flex items-center gap-2 text-base-content hover:text-primary transition-colors"
+              >
                 <img src={~p"/images/logo.svg"} width="32" class="brightness-0 invert" />
                 <span class="text-xl font-bold">DDBM</span>
               </.link>
@@ -53,6 +56,7 @@ defmodule DdbmWeb.Layouts do
                 <.nav_link navigate="/tokens/leaderboard" icon="hero-trophy">Leaderboard</.nav_link>
                 <.nav_link navigate="/tokens/log" icon="hero-list-bullet">Log</.nav_link>
                 <.nav_link navigate="/tokens/give" icon="hero-gift">Give</.nav_link>
+                <.nav_link navigate="/betting" icon="hero-banknotes">Betting</.nav_link>
                 <.nav_link navigate="/admin" icon="hero-chart-bar">Admin</.nav_link>
               </div>
             </div>
@@ -81,8 +85,7 @@ defmodule DdbmWeb.Layouts do
                       method="delete"
                       class="flex items-center gap-2 px-4 py-2 text-sm text-base-content/80 hover:bg-base-300 rounded-lg transition-colors"
                     >
-                      <.icon name="hero-arrow-right-on-rectangle" class="w-4 h-4" />
-                      Logout
+                      <.icon name="hero-arrow-right-on-rectangle" class="w-4 h-4" /> Logout
                     </.link>
                   </div>
                 </div>
@@ -217,5 +220,4 @@ defmodule DdbmWeb.Layouts do
     </div>
     """
   end
-
 end

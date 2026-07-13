@@ -3,6 +3,7 @@ defmodule DdbmWeb.DashboardLive do
 
   alias Ddbm.Tokens
   alias Ddbm.Tokens.Token
+  alias Ddbm.Economy
   import DdbmWeb.TokenComponents
 
   @impl true
@@ -19,18 +20,9 @@ defmodule DdbmWeb.DashboardLive do
         |> Tokens.get_transactions_by_user()
         |> Enum.take(10)
 
-      # Calculate stats
-      total_received =
-        Tokens.get_transactions_by_user(current_user.discord_id)
-        |> Enum.reduce(0, &(&1.amount + &2))
-
-      total_given =
-        Tokens.get_transactions_sent_by_user(
-          current_user.discord_id,
-          nil,
-          DateTime.add(DateTime.utc_now(), -365, :day)
-        )
-        |> Enum.reduce(0, &(&1.amount + &2))
+      # Calculate stats via SQL aggregates (no full-table loads)
+      total_received = Tokens.total_received(current_user.discord_id)
+      total_given = Tokens.total_given(current_user.discord_id)
 
       socket =
         socket
@@ -40,10 +32,32 @@ defmodule DdbmWeb.DashboardLive do
         |> assign(:total_received, total_received)
         |> assign(:total_given, total_given)
         |> assign(:all_tokens, Token.all())
+        |> assign(:coin_balance, Economy.balance(current_user.discord_id))
+        |> assign(:daily_claimed, Economy.daily_claimed?(current_user.discord_id))
 
       {:ok, socket}
     else
       {:ok, push_navigate(socket, to: ~p"/")}
+    end
+  end
+
+  @impl true
+  def handle_event("claim_daily", _params, socket) do
+    user_id = socket.assigns.current_user.discord_id
+
+    case Economy.claim_daily(user_id) do
+      {:ok, entry} ->
+        {:noreply,
+         socket
+         |> put_flash(:info, "Claimed #{entry.amount} coins!")
+         |> assign(:coin_balance, Economy.balance(user_id))
+         |> assign(:daily_claimed, true)}
+
+      {:error, :already_claimed} ->
+        {:noreply,
+         socket
+         |> put_flash(:error, "You've already claimed your daily coins today.")
+         |> assign(:daily_claimed, true)}
     end
   end
 
@@ -76,6 +90,32 @@ defmodule DdbmWeb.DashboardLive do
               token={token.id}
               balance={Map.get(@balances, token.id, 0)}
             />
+          </div>
+        </div>
+
+        <%!-- Coin Balance --%>
+        <div class="mb-8">
+          <h2 class="text-xl font-bold text-base-content mb-4">Coins</h2>
+          <div class="p-6 rounded-xl bg-base-100 shadow-sm flex items-center justify-between flex-wrap gap-4">
+            <div class="flex items-center gap-4">
+              <div class="text-5xl">🪙</div>
+              <div>
+                <div class="text-3xl font-bold text-base-content">{@coin_balance}</div>
+                <div class="text-sm text-base-content/60">Coin balance</div>
+              </div>
+            </div>
+            <div>
+              <%= if @daily_claimed do %>
+                <button class="btn btn-disabled" disabled id="claim-daily-button">
+                  Daily claimed ✓
+                </button>
+              <% else %>
+                <button phx-click="claim_daily" class="btn btn-primary" id="claim-daily-button">
+                  Claim daily coins
+                </button>
+              <% end %>
+              <.link navigate={~p"/betting"} class="btn btn-ghost ml-2">Go to Betting →</.link>
+            </div>
           </div>
         </div>
 

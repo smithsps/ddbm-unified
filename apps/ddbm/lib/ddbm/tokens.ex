@@ -155,6 +155,28 @@ defmodule Ddbm.Tokens do
   end
 
   @doc """
+  Returns the total number of tokens a user has received (all token types),
+  computed with a SQL `sum` aggregate. Returns 0 when the user has no rows.
+  """
+  def total_received(user_id) do
+    Transaction
+    |> where([t], t.user_id == ^user_id)
+    |> Repo.aggregate(:sum, :amount)
+    |> Kernel.||(0)
+  end
+
+  @doc """
+  Returns the total number of tokens a user has given (all token types),
+  computed with a SQL `sum` aggregate. Returns 0 when the user has no rows.
+  """
+  def total_given(user_id) do
+    Transaction
+    |> where([t], t.sender_user_id == ^user_id)
+    |> Repo.aggregate(:sum, :amount)
+    |> Kernel.||(0)
+  end
+
+  @doc """
   Gets token balances for a user across all token types.
   Returns a map of %{token_id => total_amount}.
   """

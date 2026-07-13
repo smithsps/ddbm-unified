@@ -43,7 +43,7 @@ defmodule DdbmDiscord.Commands.Unregister do
   end
 
   defp remove_role(guild_id, user_id, role_id) do
-    case Nostrum.Api.Guild.remove_member_role(guild_id, user_id, role_id) do
+    case DdbmDiscord.DiscordApi.remove_member_role(guild_id, user_id, role_id) do
       {:ok} -> :ok
       {:error, reason} -> {:error, reason}
     end

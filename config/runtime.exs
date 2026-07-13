@@ -10,7 +10,8 @@ env =
 
 # Discord OAuth configuration
 if client_id = env["DISCORD_OAUTH_CLIENT_ID"] || System.get_env("DISCORD_OAUTH_CLIENT_ID") do
-  if client_secret = env["DISCORD_OAUTH_CLIENT_SECRET"] || System.get_env("DISCORD_OAUTH_CLIENT_SECRET") do
+  if client_secret =
+       env["DISCORD_OAUTH_CLIENT_SECRET"] || System.get_env("DISCORD_OAUTH_CLIENT_SECRET") do
     config :ueberauth, Ueberauth.Strategy.Discord.OAuth,
       client_id: client_id,
       client_secret: client_secret
@@ -20,7 +21,13 @@ end
 # Discord bot configuration
 if discord_token = env["DISCORD_TOKEN"] || System.get_env("DISCORD_TOKEN") do
   config :nostrum, token: discord_token
-  config :ddbm_discord, start_bot: true
+
+  # Only start the bot outside of the test environment. Otherwise a present
+  # DISCORD_TOKEN would override the `start_bot: false` set in config/test.exs
+  # and the bot (plus command registration) would run during the test suite.
+  if config_env() != :test do
+    config :ddbm_discord, start_bot: true
+  end
 
   # Guild and App IDs for slash command registration
   if guild_id = env["DISCORD_GUILD_ID"] || System.get_env("DISCORD_GUILD_ID") do

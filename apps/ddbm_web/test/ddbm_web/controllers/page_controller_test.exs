@@ -3,6 +3,8 @@ defmodule DdbmWeb.PageControllerTest do
 
   test "GET /", %{conn: conn} do
     conn = get(conn, ~p"/")
-    assert html_response(conn, 200) =~ "Peace of mind from prototype to production"
+    response = html_response(conn, 200)
+    assert response =~ "/auth/discord"
+    assert response =~ "Login with Discord"
   end
 end

@@ -1,0 +1,100 @@
+defmodule DdbmDiscord.MatchBoardTest do
+  @moduledoc """
+  Exercises the full board lifecycle against a running `MatchBoard`: post on
+  open, edit on bet and state changes, results message on resolve. Discord
+  calls are stubbed globally (the GenServer makes them, not the test process).
+  """
+
+  use DdbmDiscord.DataCase, async: false
+
+  alias Ddbm.Betting
+  alias DdbmDiscord.MatchBoard
+
+  @channel_id 555_000_111
+  @message_id 987_654
+
+  setup :set_mox_global
+
+  setup do
+    previous = Application.get_env(:ddbm_discord, :bot_channel_id)
+    Application.put_env(:ddbm_discord, :bot_channel_id, @channel_id)
+    on_exit(fn -> Application.put_env(:ddbm_discord, :bot_channel_id, previous) end)
+
+    start_supervised!(MatchBoard)
+
+    test_pid = self()
+
+    stub(DiscordApiMock, :create_message, fn channel_id, opts ->
+      send(test_pid, {:create_message, channel_id, opts})
+      {:ok, %{id: @message_id}}
+    end)
+
+    stub(DiscordApiMock, :edit_message, fn channel_id, message_id, opts ->
+      send(test_pid, {:edit_message, channel_id, message_id, opts})
+      {:ok, %{id: message_id}}
+    end)
+
+    :ok
+  end
+
+  test "posts on open, edits on bets, and announces winners on resolve" do
+    {:ok, match} =
+      Betting.open_match(%{guild_id: "42", title: "ranked promos", created_by: "801"})
+
+    assert_receive {:create_message, @channel_id, opts}, 2_000
+    assert [embed] = opts[:embeds]
+    assert embed.footer.text == "Match ##{match.id}"
+    assert [_buttons_row] = opts[:components]
+
+    # The posted message id must be stored so later changes edit in place.
+    wait_until(fn -> Betting.get_match(match.id).discord_message_id == "#{@message_id}" end)
+
+    {:ok, _bet} = Betting.place_bet(match, "802", "win", 100)
+    assert_receive {:edit_message, @channel_id, @message_id, edit_opts}, 2_000
+    assert [embed] = edit_opts[:embeds]
+    assert Enum.any?(embed.fields, fn field -> field.name =~ "WIN — 100 coins" end)
+
+    {:ok, :resolved, _} = Betting.resolve_match(Betting.get_match(match.id), "win", "801")
+
+    assert_receive {:edit_message, @channel_id, @message_id, resolved_opts}, 2_000
+    assert [resolved_embed] = resolved_opts[:embeds]
+    assert resolved_opts[:components] == []
+    assert resolved_embed.fields |> List.last() |> Map.fetch!(:value) =~ "Resolved"
+
+    # One-sided pile-on: 802 gets stake (100) + capped winnings (100) back.
+    assert_receive {:create_message, @channel_id, results_opts}, 2_000
+    assert results_opts[:content] =~ "resolved: **WIN**"
+    assert results_opts[:content] =~ "<@802> +200 coins (stake 100 + 100)"
+  end
+
+  test "matches opened without bets still get a board that follows cancellation" do
+    {:ok, match} = Betting.open_match(%{guild_id: "42", title: "duo queue", created_by: "801"})
+
+    assert_receive {:create_message, @channel_id, _opts}, 2_000
+    wait_until(fn -> Betting.get_match(match.id).discord_message_id == "#{@message_id}" end)
+
+    {:ok, _} = Betting.cancel_match(Betting.get_match(match.id), "801")
+
+    assert_receive {:edit_message, @channel_id, @message_id, canceled_opts}, 2_000
+    assert [embed] = canceled_opts[:embeds]
+    assert embed.fields |> List.last() |> Map.fetch!(:value) =~ "Canceled"
+  end
+
+  defp wait_until(fun, timeout \\ 2_000) do
+    wait_until_deadline(fun, System.monotonic_time(:millisecond) + timeout)
+  end
+
+  defp wait_until_deadline(fun, deadline) do
+    cond do
+      fun.() ->
+        :ok
+
+      System.monotonic_time(:millisecond) > deadline ->
+        flunk("condition never became true")
+
+      true ->
+        Process.sleep(20)
+        wait_until_deadline(fun, deadline)
+    end
+  end
+end

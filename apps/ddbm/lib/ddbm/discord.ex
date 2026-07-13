@@ -106,11 +106,13 @@ defmodule Ddbm.Discord do
   Returns up to 10 results ordered by username with avatar URLs.
   """
   def search_members(query, guild_id) when is_binary(query) do
-    search_pattern = "%#{query}%"
+    search_pattern = "%#{Ddbm.EctoHelpers.escape_like(query)}%"
 
     from(m in Member,
       where: m.guild_id == ^to_string(guild_id),
-      where: like(m.username, ^search_pattern) or like(m.display_name, ^search_pattern),
+      where:
+        fragment("? LIKE ? ESCAPE '\\'", m.username, ^search_pattern) or
+          fragment("? LIKE ? ESCAPE '\\'", m.display_name, ^search_pattern),
       order_by: [asc: m.username],
       limit: 10
     )
@@ -165,10 +167,88 @@ defmodule Ddbm.Discord do
         {:ok, nil}
 
       session ->
-        session
-        |> StreamSession.changeset(%{ended_at: DateTime.utc_now()})
-        |> Repo.update()
+        result =
+          session
+          |> StreamSession.changeset(%{ended_at: DateTime.utc_now()})
+          |> Repo.update()
+
+        case result do
+          {:ok, closed} -> enqueue_stream_reward(closed)
+          _ -> :ok
+        end
+
+        result
     end
+  end
+
+  # Enqueues the coin reward for a closed session. Best-effort: a failure to
+  # enqueue must never break stream tracking.
+  defp enqueue_stream_reward(%StreamSession{id: id}) do
+    %{stream_session_id: id}
+    |> Ddbm.Workers.StreamRewardWorker.new()
+    |> Oban.insert()
+  rescue
+    error ->
+      require Logger
+      Logger.warning("Failed to enqueue stream reward for session #{id}: #{inspect(error)}")
+      :error
+  end
+
+  @doc """
+  Gets a stream session by id. Returns nil if not found.
+  """
+  def get_stream_session(id), do: Repo.get(StreamSession, id)
+
+  @doc """
+  Gets the currently open (unended) stream session for a user in a guild.
+  Returns nil if there is no open session.
+  """
+  def get_open_stream(discord_id, guild_id) do
+    StreamSession
+    |> where([s], s.discord_id == ^to_string(discord_id))
+    |> where([s], s.guild_id == ^to_string(guild_id))
+    |> where([s], is_nil(s.ended_at))
+    |> order_by([s], desc: s.started_at)
+    |> limit(1)
+    |> Repo.one()
+  end
+
+  @doc """
+  Updates the mutable details of an open stream session (e.g. when the streamer
+  switches games while continuing to stream). Keeps it a single session.
+  """
+  def update_stream(%StreamSession{} = session, attrs) do
+    session
+    |> StreamSession.changeset(attrs)
+    |> Repo.update()
+  end
+
+  @doc """
+  Closes every open stream session by setting `ended_at` to now.
+
+  Called on the bot's `:READY` event so that sessions left open by a restart
+  (or a stream that stopped while the bot was offline) do not wedge stream
+  tracking forever. Returns the list of sessions that were closed (with their
+  `ended_at` populated) so callers can, for example, award stream rewards.
+  """
+  def close_all_open_streams do
+    now = DateTime.utc_now() |> DateTime.truncate(:second)
+
+    open_sessions =
+      StreamSession
+      |> where([s], is_nil(s.ended_at))
+      |> Repo.all()
+
+    Enum.map(open_sessions, fn session ->
+      {:ok, closed} =
+        session
+        |> StreamSession.changeset(%{ended_at: now})
+        |> Repo.update()
+
+      # These sessions earned their time before the restart; reward them.
+      enqueue_stream_reward(closed)
+      closed
+    end)
   end
 
   @doc """

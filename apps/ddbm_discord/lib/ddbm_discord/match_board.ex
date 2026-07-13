@@ -1,0 +1,113 @@
+defmodule DdbmDiscord.MatchBoard do
+  @moduledoc """
+  Single GenServer that owns the Discord embed for every match. It subscribes to
+  `Ddbm.Betting` change notifications and, processing its mailbox sequentially,
+  serializes all message create/edit calls so concurrent changes can't clobber
+  each other.
+
+  On each `{:match_changed, id, _guild}` it reloads the match: if no
+  `discord_message_id` is stored yet it posts the embed and stores the id,
+  otherwise it edits the existing message. This unifies the create/edit path so
+  matches opened from the web also get an embed. On resolution it also posts a
+  one-time results message pinging winners.
+  """
+
+  use GenServer
+  require Logger
+
+  alias Ddbm.Betting
+  alias DdbmDiscord.DiscordApi
+  alias DdbmDiscord.MatchEmbed
+
+  def start_link(opts) do
+    GenServer.start_link(__MODULE__, opts, name: __MODULE__)
+  end
+
+  @impl true
+  def init(_opts) do
+    Betting.subscribe()
+    {:ok, %{announced: MapSet.new()}}
+  end
+
+  @impl true
+  def handle_info({:match_changed, match_id, _guild_id}, state) do
+    state =
+      case Betting.get_match(match_id) do
+        nil -> state
+        match -> render(match, state)
+      end
+
+    {:noreply, state}
+  end
+
+  def handle_info(_msg, state), do: {:noreply, state}
+
+  ## Internal
+
+  defp render(match, state) do
+    channel_id = Application.get_env(:ddbm_discord, :bot_channel_id)
+
+    if is_nil(channel_id) do
+      state
+    else
+      upsert_message(channel_id, match)
+      maybe_announce_result(channel_id, match, state)
+    end
+  end
+
+  defp upsert_message(channel_id, match) do
+    embed = MatchEmbed.embed(match)
+    components = MatchEmbed.components(match)
+
+    case match.discord_message_id do
+      nil ->
+        case DiscordApi.create_message(channel_id, embeds: [embed], components: components) do
+          {:ok, message} ->
+            Betting.set_discord_message(match, %{discord_message_id: to_string(message.id)})
+
+          {:error, error} ->
+            Logger.error("MatchBoard: failed to post embed for match #{match.id}: #{inspect(error)}")
+        end
+
+      message_id ->
+        case DiscordApi.edit_message(channel_id, String.to_integer(message_id),
+               embeds: [embed],
+               components: components
+             ) do
+          {:ok, _} ->
+            :ok
+
+          {:error, error} ->
+            Logger.error("MatchBoard: failed to edit embed for match #{match.id}: #{inspect(error)}")
+        end
+    end
+  end
+
+  defp maybe_announce_result(channel_id, %{state: "resolved"} = match, state) do
+    if MapSet.member?(state.announced, match.id) do
+      state
+    else
+      DiscordApi.create_message(channel_id, content: results_message(match))
+      %{state | announced: MapSet.put(state.announced, match.id)}
+    end
+  end
+
+  defp maybe_announce_result(_channel_id, _match, state), do: state
+
+  defp results_message(match) do
+    %{winners: winners} = Betting.compute_payouts(match.bets || [], match.outcome)
+
+    header = "🏁 **#{match.title}** resolved: **#{String.upcase(match.outcome)}**"
+
+    if winners == [] do
+      "#{header}\nNo winners this time."
+    else
+      lines =
+        Enum.map(winners, fn %{bet: bet, winnings: winnings, total: total} ->
+          "<@#{bet.user_id}> +#{total} coins (stake #{bet.amount} + #{winnings})"
+        end)
+
+      "#{header}\n" <> Enum.join(lines, "\n")
+    end
+  end
+end

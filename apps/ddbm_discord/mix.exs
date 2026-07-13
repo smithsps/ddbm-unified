@@ -30,6 +30,7 @@ defmodule DdbmDiscord.MixProject do
     [
       {:nostrum, "~> 0.10"},
       {:dotenvy, "~> 0.9"},
+      {:mox, "~> 1.2", only: :test},
       {:ddbm, in_umbrella: true}
     ]
   end

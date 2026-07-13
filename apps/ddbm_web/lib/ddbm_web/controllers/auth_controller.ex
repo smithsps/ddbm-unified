@@ -62,9 +62,10 @@ defmodule DdbmWeb.AuthController do
 
     %{
       discord_id: auth.uid,
-      discord_username: get_in(auth.extra.raw_info.user, ["username"]) ||
-                        get_in(auth.extra.raw_info.user, ["global_name"]) ||
-                        "Unknown",
+      discord_username:
+        get_in(auth.extra.raw_info.user, ["username"]) ||
+          get_in(auth.extra.raw_info.user, ["global_name"]) ||
+          "Unknown",
       discord_discriminator: get_in(auth.extra.raw_info.user, ["discriminator"]),
       discord_avatar: auth.info.image,
       discord_email: auth.info.email,

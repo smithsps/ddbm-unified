@@ -3,7 +3,7 @@ defmodule DdbmDiscord.Helpers.Interaction do
   Helper functions for Discord interactions.
   """
 
-  alias Nostrum.Api.Interaction
+  alias DdbmDiscord.DiscordApi
 
   @ephemeral_flag 64
 
@@ -11,7 +11,7 @@ defmodule DdbmDiscord.Helpers.Interaction do
   Replies to an interaction with an ephemeral message.
   """
   def reply_ephemeral(interaction, content) do
-    Interaction.create_response(interaction, %{
+    DiscordApi.create_interaction_response(interaction, %{
       type: 4,
       data: %{
         content: content,
@@ -24,7 +24,7 @@ defmodule DdbmDiscord.Helpers.Interaction do
   Replies to an interaction with an ephemeral embed.
   """
   def reply_ephemeral_embed(interaction, embed) do
-    Interaction.create_response(interaction, %{
+    DiscordApi.create_interaction_response(interaction, %{
       type: 4,
       data: %{
         embeds: [embed],
@@ -37,7 +37,7 @@ defmodule DdbmDiscord.Helpers.Interaction do
   Replies to an interaction with a public message.
   """
   def reply_public(interaction, content) do
-    Interaction.create_response(interaction, %{
+    DiscordApi.create_interaction_response(interaction, %{
       type: 4,
       data: %{
         content: content
@@ -52,7 +52,7 @@ defmodule DdbmDiscord.Helpers.Interaction do
     channel_id = Application.get_env(:ddbm_discord, :bot_channel_id)
 
     if channel_id do
-      Nostrum.Api.Message.create(channel_id, content: content)
+      DiscordApi.create_message(channel_id, content: content)
     else
       {:error, :no_bot_channel_configured}
     end

@@ -268,7 +268,9 @@ defmodule DdbmWeb.GiveLive do
                       </div>
                     </div>
                     <div>
-                      <div class="font-medium">{@selected_user.display_name || @selected_user.username}</div>
+                      <div class="font-medium">
+                        {@selected_user.display_name || @selected_user.username}
+                      </div>
                       <div class="text-xs opacity-60">Ready to receive</div>
                     </div>
                   </div>

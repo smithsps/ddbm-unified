@@ -18,7 +18,7 @@ defmodule DdbmWeb.AdminLive do
         {:ok, socket}
 
       # Logged in but not authorized
-      not is_admin?(current_user) ->
+      not Ddbm.Admin.admin?(current_user.discord_id) ->
         socket =
           socket
           |> put_flash(:error, "You are not authorized to access the admin panel.")
@@ -45,16 +45,6 @@ defmodule DdbmWeb.AdminLive do
 
         {:ok, socket}
     end
-  end
-
-  defp is_admin?(user) do
-    admin_ids =
-      Application.get_env(:ddbm_web, :admin_discord_ids, "")
-      |> String.split(",")
-      |> Enum.map(&String.trim/1)
-      |> Enum.reject(&(&1 == ""))
-
-    user.discord_id in admin_ids
   end
 
   @impl true
@@ -84,8 +74,7 @@ defmodule DdbmWeb.AdminLive do
         <aside class="w-64 bg-base-100 shadow-lg flex-shrink-0 hidden md:flex flex-col">
           <div class="p-6 border-b border-base-300">
             <h1 class="text-2xl font-bold text-base-content flex items-center gap-2">
-              <span class="text-3xl">⚙️</span>
-              Admin Panel
+              <span class="text-3xl">⚙️</span> Admin Panel
             </h1>
             <p class="text-sm text-base-content/60 mt-1">Server Management</p>
           </div>
@@ -112,8 +101,7 @@ defmodule DdbmWeb.AdminLive do
             <div class="flex items-center justify-between mb-8">
               <div>
                 <h1 class="text-3xl font-bold text-base-content flex items-center gap-2">
-                  <span class="text-4xl">📺</span>
-                  Streaming Dashboard
+                  <span class="text-4xl">📺</span> Streaming Dashboard
                 </h1>
                 <p class="text-base-content/60 mt-1">Monitor and analyze streaming activity</p>
               </div>
@@ -185,7 +173,11 @@ defmodule DdbmWeb.AdminLive do
               <% :active_streams -> %>
                 <.active_streams_view streams={@streams} active_count={@active_count} />
               <% :stream_history -> %>
-                <.stream_history_view streams={@streams} history_count={@history_count} guild_id={@guild_id} />
+                <.stream_history_view
+                  streams={@streams}
+                  history_count={@history_count}
+                  guild_id={@guild_id}
+                />
               <% :statistics -> %>
                 <.statistics_view stats={@stats} />
             <% end %>
@@ -208,7 +200,11 @@ defmodule DdbmWeb.AdminLive do
           </p>
         </div>
       <% else %>
-        <div id="streams" phx-update="stream" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+        <div
+          id="streams"
+          phx-update="stream"
+          class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4"
+        >
           <.stream_card :for={{id, stream} <- @streams.streams} id={id} stream={stream} />
         </div>
       <% end %>
@@ -229,7 +225,12 @@ defmodule DdbmWeb.AdminLive do
         </div>
       <% else %>
         <div id="streams" phx-update="stream" class="space-y-3">
-          <.stream_history_row :for={{id, stream} <- @streams.streams} id={id} stream={stream} guild_id={@guild_id} />
+          <.stream_history_row
+            :for={{id, stream} <- @streams.streams}
+            id={id}
+            stream={stream}
+            guild_id={@guild_id}
+          />
         </div>
       <% end %>
     </div>
@@ -248,13 +249,17 @@ defmodule DdbmWeb.AdminLive do
 
         <div class="p-6 rounded-xl bg-base-100 shadow-sm hover:shadow-md transition-shadow">
           <div class="text-4xl mb-3">⏱️</div>
-          <div class="text-3xl font-bold text-base-content mb-1">{format_duration(@stats.total_duration)}</div>
+          <div class="text-3xl font-bold text-base-content mb-1">
+            {format_duration(@stats.total_duration)}
+          </div>
           <div class="text-sm text-base-content/60">Total Stream Time</div>
         </div>
 
         <div class="p-6 rounded-xl bg-base-100 shadow-sm hover:shadow-md transition-shadow">
           <div class="text-4xl mb-3">📈</div>
-          <div class="text-3xl font-bold text-base-content mb-1">{format_duration(@stats.avg_duration)}</div>
+          <div class="text-3xl font-bold text-base-content mb-1">
+            {format_duration(@stats.avg_duration)}
+          </div>
           <div class="text-sm text-base-content/60">Average Duration</div>
         </div>
 
@@ -282,7 +287,12 @@ defmodule DdbmWeb.AdminLive do
         <div>
           <h2 class="text-2xl font-bold text-base-content mb-4">Top Streamers</h2>
           <div class="space-y-3">
-            <.top_streamer_row :for={{streamer, index} <- Enum.with_index(@stats.top_streamers, 1)} streamer={streamer} rank={index} guild_id={@stats.guild_id} />
+            <.top_streamer_row
+              :for={{streamer, index} <- Enum.with_index(@stats.top_streamers, 1)}
+              streamer={streamer}
+              rank={index}
+              guild_id={@stats.guild_id}
+            />
           </div>
         </div>
       <% end %>
@@ -341,7 +351,8 @@ defmodule DdbmWeb.AdminLive do
               {get_display_name(@stream.discord_id, @guild_id)}
             </div>
             <div class="text-sm text-base-content/60">
-              streamed <span class="font-medium">{@stream.game_name || @stream.stream_name || "Unknown"}</span>
+              streamed
+              <span class="font-medium">{@stream.game_name || @stream.stream_name || "Unknown"}</span>
             </div>
           </div>
           <div class="flex items-center gap-4 mt-2 text-xs text-base-content/50">
@@ -377,9 +388,12 @@ defmodule DdbmWeb.AdminLive do
         ]}>
           <%= if @rank <= 3 do %>
             <%= case @rank do %>
-              <% 1 -> %> 🥇
-              <% 2 -> %> 🥈
-              <% 3 -> %> 🥉
+              <% 1 -> %>
+                🥇
+              <% 2 -> %>
+                🥈
+              <% 3 -> %>
+                🥉
             <% end %>
           <% else %>
             #{@rank}

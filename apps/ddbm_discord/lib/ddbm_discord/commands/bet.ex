@@ -1,0 +1,176 @@
+defmodule DdbmDiscord.Commands.Bet do
+  @moduledoc """
+  Handles the `/bet` command and its subcommands (open, place, lock, resolve,
+  cancel). Betting itself is also driven by message-component buttons; see
+  `DdbmDiscord.BetInteractions`. All rules live in `Ddbm.Betting`.
+  """
+
+  require Logger
+  alias Ddbm.Betting
+  alias DdbmDiscord.Helpers.Interaction, as: Helper
+
+  def execute(interaction) do
+    case Helper.get_subcommand(interaction) do
+      "open" -> open(interaction)
+      "place" -> place(interaction)
+      "lock" -> manage(interaction, :lock)
+      "resolve" -> resolve(interaction)
+      "cancel" -> manage(interaction, :cancel)
+      _ -> Helper.reply_ephemeral(interaction, "Unknown subcommand.")
+    end
+  end
+
+  @doc """
+  Human-readable message for a `Ddbm.Betting` error reason. Shared with the
+  button/modal interaction handlers.
+  """
+  def error_message(reason) do
+    case reason do
+      :locked -> "🔒 Betting is closed for this match."
+      :not_found -> "That match doesn't exist."
+      :invalid_side -> "Side must be `win` or `lose`."
+      :invalid_amount -> "Please enter a positive whole-number amount."
+      :over_match_cap -> "That's over the per-bet limit."
+      :over_daily_cap -> "That would exceed your daily betting allowance."
+      :subject_must_bet_win -> "You can only bet on yourself to **win**."
+      :already_bet -> "You've already placed a bet on this match."
+      :insufficient_balance -> "You don't have enough coins for that bet."
+      :unauthorized -> "You're not allowed to do that."
+      :not_open -> "This match isn't open."
+      :not_resolvable -> "This match can't be resolved right now."
+      :not_cancelable -> "This match can't be canceled right now."
+      :not_pending -> "This match isn't awaiting confirmation."
+      :cannot_self_confirm -> "You resolved this match — someone else must confirm it."
+      :invalid_outcome -> "Outcome must be `win` or `lose`."
+      _ -> "Something went wrong."
+    end
+  end
+
+  ## Subcommands
+
+  defp open(interaction) do
+    user_id = to_string(interaction.member.user_id)
+    guild_id = to_string(interaction.guild_id)
+    title = Helper.get_subcommand_option(interaction, "title")
+    subject = Helper.get_subcommand_option(interaction, "subject")
+    locks_in = Helper.get_subcommand_option(interaction, "locks_in")
+
+    attrs = %{
+      guild_id: guild_id,
+      title: title,
+      created_by: user_id,
+      subject_discord_id: subject && to_string(subject),
+      locks_in_minutes: locks_in
+    }
+
+    case Betting.open_match(attrs) do
+      {:ok, match} ->
+        Helper.reply_ephemeral(
+          interaction,
+          "🎲 Opened match ##{match.id}: **#{title}**. The board will appear shortly."
+        )
+
+      {:error, :too_many_open_matches} ->
+        Helper.reply_ephemeral(interaction, "You already have too many open matches.")
+
+      {:error, _reason} ->
+        Helper.reply_ephemeral(interaction, "Could not open the match.")
+    end
+  end
+
+  defp place(interaction) do
+    user_id = to_string(interaction.member.user_id)
+    guild_id = to_string(interaction.guild_id)
+    side = Helper.get_subcommand_option(interaction, "side")
+    amount = Helper.get_subcommand_option(interaction, "amount")
+
+    case lookup_match(interaction, guild_id, :open) do
+      nil ->
+        Helper.reply_ephemeral(interaction, "No open match found to bet on.")
+
+      match ->
+        case Betting.place_bet(match, user_id, side, amount) do
+          {:ok, _bet} ->
+            Helper.reply_ephemeral(
+              interaction,
+              "✅ Bet **#{amount}** on **#{String.upcase(side)}** for match ##{match.id}."
+            )
+
+          {:error, reason} ->
+            Helper.reply_ephemeral(interaction, error_message(reason))
+        end
+    end
+  end
+
+  defp resolve(interaction) do
+    actor = to_string(interaction.member.user_id)
+    guild_id = to_string(interaction.guild_id)
+    outcome = Helper.get_subcommand_option(interaction, "outcome")
+
+    case lookup_match(interaction, guild_id, :manage) do
+      nil ->
+        Helper.reply_ephemeral(interaction, "No match found to resolve.")
+
+      match ->
+        case Betting.resolve_match(match, outcome, actor) do
+          {:ok, :resolved, updated} ->
+            Helper.reply_ephemeral(
+              interaction,
+              "🏁 Match ##{updated.id} resolved **#{String.upcase(outcome)}**. Winners paid out."
+            )
+
+          {:ok, :pending_confirmation, updated} ->
+            Helper.reply_ephemeral(
+              interaction,
+              "🟡 You have a stake, so match ##{updated.id} is **pending confirmation** by another bettor or an admin before payout."
+            )
+
+          {:error, reason} ->
+            Helper.reply_ephemeral(interaction, error_message(reason))
+        end
+    end
+  end
+
+  defp manage(interaction, action) do
+    actor = to_string(interaction.member.user_id)
+    guild_id = to_string(interaction.guild_id)
+
+    case lookup_match(interaction, guild_id, :manage) do
+      nil ->
+        Helper.reply_ephemeral(interaction, "No match found to manage.")
+
+      match ->
+        result =
+          case action do
+            :lock -> Betting.lock_match(match, actor)
+            :cancel -> Betting.cancel_match(match, actor)
+          end
+
+        case result do
+          {:ok, updated} ->
+            Helper.reply_ephemeral(interaction, "Match ##{updated.id} is now **#{updated.state}**.")
+
+          {:error, reason} ->
+            Helper.reply_ephemeral(interaction, error_message(reason))
+        end
+    end
+  end
+
+  ## Helpers
+
+  defp lookup_match(interaction, guild_id, mode) do
+    case Helper.get_subcommand_option(interaction, "match") do
+      nil ->
+        case mode do
+          :open -> Betting.latest_open_match(guild_id)
+          :manage -> Betting.latest_manageable_match(guild_id, to_string(interaction.member.user_id))
+        end
+
+      id when is_integer(id) ->
+        Betting.get_match(id)
+
+      _ ->
+        nil
+    end
+  end
+end

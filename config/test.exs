@@ -35,3 +35,7 @@ config :ddbm, Oban,
 
 # Disable Discord bot in test
 config :ddbm_discord, start_bot: false
+
+# All outbound Discord REST calls go through the DiscordApi seam; tests use a
+# Mox mock so nothing ever reaches Discord.
+config :ddbm_discord, discord_api: DdbmDiscord.DiscordApiMock

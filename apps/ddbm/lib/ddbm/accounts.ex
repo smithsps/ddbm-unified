@@ -46,9 +46,14 @@ defmodule Ddbm.Accounts do
   def create_or_update_user_from_discord(attrs) do
     case get_user_by_discord_id(attrs.discord_id) do
       nil ->
-        %User{}
-        |> User.create_changeset(attrs)
-        |> Repo.insert()
+        with {:ok, user} <-
+               %User{}
+               |> User.create_changeset(attrs)
+               |> Repo.insert() do
+          # Give new users their starting coin balance (idempotent).
+          Ddbm.Economy.ensure_starting_grant(user.discord_id)
+          {:ok, user}
+        end
 
       user ->
         user
@@ -82,10 +87,10 @@ defmodule Ddbm.Accounts do
 
   """
   def search_users_by_username(query) when is_binary(query) do
-    search_pattern = "%#{query}%"
+    search_pattern = "%#{Ddbm.EctoHelpers.escape_like(query)}%"
 
     from(u in User,
-      where: like(u.discord_username, ^search_pattern),
+      where: fragment("? LIKE ? ESCAPE '\\'", u.discord_username, ^search_pattern),
       order_by: [asc: u.discord_username],
       limit: 10
     )

@@ -19,17 +19,21 @@ config :ddbm, Oban,
   notifier: Oban.Notifiers.PG,
   prefix: false,
   queues: [
-    discord: 3,      # Discord-related jobs
-    default: 10,     # General background jobs
-    betting: 5       # Future: LoL betting jobs
+    # Discord-related jobs
+    discord: 3,
+    # General background jobs
+    default: 10,
+    # Future: LoL betting jobs
+    betting: 5
   ],
   plugins: [
     {Oban.Plugins.Cron,
-      crontab: [
-        # Sync Discord members every 7 days at 3am UTC
-        {"0 3 */7 * *", Ddbm.Workers.DiscordMemberSyncWorker}
-      ]
-    },
+     crontab: [
+       # Sync Discord members every 7 days at 3am UTC
+       {"0 3 */7 * *", Ddbm.Workers.DiscordMemberSyncWorker},
+       # Flip open matches to locked once their lock time passes
+       {"* * * * *", Ddbm.Workers.MatchLockWorker}
+     ]},
     {Oban.Plugins.Pruner, max_age: 60 * 60 * 24 * 7},
     {Oban.Plugins.Lifeline, rescue_after: :timer.minutes(30)}
   ]
@@ -56,7 +60,8 @@ config :esbuild,
   version_check: false,
   path: Path.expand("../deps/esbuild/bin/esbuild", __DIR__),
   ddbm_web: [
-    args: ~w(js/app.js --bundle --target=es2022 --outdir=../priv/static/assets/js --external:/fonts/* --external:/images/*),
+    args:
+      ~w(js/app.js --bundle --target=es2022 --outdir=../priv/static/assets/js --external:/fonts/* --external:/images/*),
     cd: Path.expand("../apps/ddbm_web/assets", __DIR__),
     env: %{"NODE_PATH" => Path.expand("../deps", __DIR__)}
   ]
@@ -95,7 +100,10 @@ config :nostrum,
     :guild_messages,
     :message_content,
     :direct_messages,
-    :guild_presences
+    :guild_presences,
+    # Go Live screen shares are only visible via voice states (self_stream),
+    # not presence activities.
+    :guild_voice_states
   ],
   request_guild_members: true,
   ffmpeg: nil
