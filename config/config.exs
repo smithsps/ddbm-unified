@@ -13,6 +13,10 @@ import Config
 config :ddbm,
   ecto_repos: [Ddbm.Repo]
 
+# Riot queue ids eligible for auto-betting (default: ranked solo/flex, normal
+# draft, quickplay). Overridable via RIOT_BETTING_QUEUES in runtime.exs.
+config :ddbm, :riot_betting_queues, [420, 440, 400, 490]
+
 config :ddbm, Oban,
   repo: Ddbm.Repo,
   engine: Oban.Engines.Lite,
@@ -32,7 +36,9 @@ config :ddbm, Oban,
        # Sync Discord members every 7 days at 3am UTC
        {"0 3 */7 * *", Ddbm.Workers.DiscordMemberSyncWorker},
        # Flip open matches to locked once their lock time passes
-       {"* * * * *", Ddbm.Workers.MatchLockWorker}
+       {"* * * * *", Ddbm.Workers.MatchLockWorker},
+       # Riot auto-betting: open/end-detect/resolve matches from the live feed
+       {"* * * * *", Ddbm.Workers.RiotBettingWorker}
      ]},
     {Oban.Plugins.Pruner, max_age: 60 * 60 * 24 * 7},
     {Oban.Plugins.Lifeline, rescue_after: :timer.minutes(30)}

@@ -84,6 +84,14 @@ defmodule DdbmWeb.AdminLive do
               <span class="text-xl">📺</span>
               <span>Streaming</span>
             </div>
+            <.link
+              navigate={~p"/admin/riot-links"}
+              id="riot-links-nav"
+              class="w-full text-left px-4 py-3 rounded-lg font-medium text-base-content hover:bg-base-200 transition-colors flex items-center gap-3"
+            >
+              <span class="text-xl">🎮</span>
+              <span>Riot Links</span>
+            </.link>
             <%!-- Future admin tools will go here --%>
           </nav>
 

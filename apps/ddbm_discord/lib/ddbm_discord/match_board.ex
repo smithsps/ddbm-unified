@@ -10,6 +10,10 @@ defmodule DdbmDiscord.MatchBoard do
   otherwise it edits the existing message. This unifies the create/edit path so
   matches opened from the web also get an embed. On resolution it also posts a
   one-time results message pinging winners.
+
+  All betting traffic (embeds, results, `{:betting_notice, ...}` texts) goes to
+  the dedicated betting channel (`:betting_channel_id`), falling back to the
+  general bot channel when none is configured.
   """
 
   use GenServer
@@ -40,12 +44,33 @@ defmodule DdbmDiscord.MatchBoard do
     {:noreply, state}
   end
 
+  @impl true
+  def handle_info({:betting_notice, _guild_id, text}, state) do
+    case betting_channel_id() do
+      nil ->
+        :ok
+
+      channel_id ->
+        case DiscordApi.create_message(channel_id, content: text) do
+          {:ok, _} -> :ok
+          {:error, error} -> Logger.error("MatchBoard: failed to post notice: #{inspect(error)}")
+        end
+    end
+
+    {:noreply, state}
+  end
+
   def handle_info(_msg, state), do: {:noreply, state}
 
   ## Internal
 
+  defp betting_channel_id do
+    Application.get_env(:ddbm_discord, :betting_channel_id) ||
+      Application.get_env(:ddbm_discord, :bot_channel_id)
+  end
+
   defp render(match, state) do
-    channel_id = Application.get_env(:ddbm_discord, :bot_channel_id)
+    channel_id = betting_channel_id()
 
     if is_nil(channel_id) do
       state
@@ -94,8 +119,12 @@ defmodule DdbmDiscord.MatchBoard do
 
   defp maybe_announce_result(_channel_id, _match, state), do: state
 
+  # Reads the *stored* resolution results (bet status/payout written by the
+  # payout transaction) rather than recomputing: with overflow pools a
+  # recomputation after the fact would use the post-payout pool balance and
+  # drift from what was actually paid.
   defp results_message(match) do
-    %{winners: winners} = Betting.compute_payouts(match.bets || [], match.outcome)
+    winners = Enum.filter(match.bets || [], &(&1.status == "won"))
 
     header = "🏁 **#{match.title}** resolved: **#{String.upcase(match.outcome)}**"
 
@@ -103,8 +132,9 @@ defmodule DdbmDiscord.MatchBoard do
       "#{header}\nNo winners this time."
     else
       lines =
-        Enum.map(winners, fn %{bet: bet, winnings: winnings, total: total} ->
-          "<@#{bet.user_id}> +#{total} coins (stake #{bet.amount} + #{winnings})"
+        Enum.map(winners, fn bet ->
+          winnings = bet.payout || 0
+          "<@#{bet.user_id}> +#{bet.amount + winnings} coins (stake #{bet.amount} + #{winnings})"
         end)
 
       "#{header}\n" <> Enum.join(lines, "\n")

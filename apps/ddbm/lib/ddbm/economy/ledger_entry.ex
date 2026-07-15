@@ -13,7 +13,7 @@ defmodule Ddbm.Economy.LedgerEntry do
   use Ecto.Schema
   import Ecto.Changeset
 
-  @reasons ~w(starting_grant daily_claim stream_reward bet_stake bet_payout bet_refund admin_adjust)
+  @reasons ~w(starting_grant daily_claim stream_reward bet_stake bet_payout bet_refund admin_adjust pool_deposit pool_withdrawal)
 
   @type t :: %__MODULE__{}
 

@@ -39,7 +39,7 @@ defmodule DdbmDiscord.MatchEmbed do
         side_field("❌ LOSE", lose_bets, match.guild_id),
         %{name: "Status", value: status_line(match), inline: false}
       ],
-      footer: %{text: "Match ##{match.id}"}
+      footer: %{text: footer_text(match)}
     }
   end
 
@@ -99,7 +99,12 @@ defmodule DdbmDiscord.MatchEmbed do
   defp title_for(%Match{title: title}), do: "🎲 #{title}"
 
   defp description_for(%Match{} = match) do
-    creator = display_name(match.created_by, match.guild_id)
+    creator_line =
+      if match.auto do
+        "🤖 Auto (Riot)"
+      else
+        "Created by #{display_name(match.created_by, match.guild_id)}"
+      end
 
     subject_line =
       if match.subject_discord_id do
@@ -108,7 +113,7 @@ defmodule DdbmDiscord.MatchEmbed do
         ""
       end
 
-    "#{subject_line}Created by #{creator}"
+    "#{subject_line}#{creator_line}"
   end
 
   defp status_line(%Match{state: "open"} = match) do
@@ -120,10 +125,18 @@ defmodule DdbmDiscord.MatchEmbed do
   end
 
   defp status_line(%Match{state: "locked"} = match) do
-    if Betting.pending_confirmation?(match) do
-      "🟡 Resolution **#{String.upcase(match.outcome)}** pending confirmation"
-    else
-      "🔒 Locked — no more bets"
+    cond do
+      Betting.pending_confirmation?(match) ->
+        "🟡 Resolution **#{String.upcase(match.outcome)}** pending confirmation"
+
+      match.auto_status == "awaiting_result" ->
+        "⏳ Game ended — awaiting result"
+
+      match.auto_status == "abandoned" ->
+        "⚠️ No result arrived — resolve manually"
+
+      true ->
+        "🔒 Locked — no more bets"
     end
   end
 
@@ -155,6 +168,13 @@ defmodule DdbmDiscord.MatchEmbed do
       end
 
     %{name: "#{label} — #{total} coins", value: names, inline: true}
+  end
+
+  defp footer_text(%Match{} = match) do
+    case Ddbm.Economy.pool_balance(match.guild_id) do
+      0 -> "Match ##{match.id}"
+      pool -> "Match ##{match.id} · Overflow pool: #{pool} coins"
+    end
   end
 
   defp display_name(discord_id, guild_id) do

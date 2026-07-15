@@ -69,7 +69,7 @@ defmodule DdbmWeb.BettingLive do
         <h1 class="text-3xl font-bold text-base-content mb-6">Betting</h1>
 
         <%!-- Coin summary --%>
-        <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 mb-8">
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-8">
           <div class="p-6 rounded-xl bg-base-100 shadow-sm">
             <div class="text-4xl mb-2">🪙</div>
             <div class="text-3xl font-bold text-base-content">{@balance}</div>
@@ -79,6 +79,11 @@ defmodule DdbmWeb.BettingLive do
             <div class="text-4xl mb-2">🎲</div>
             <div class="text-3xl font-bold text-base-content">{@remaining_allowance}</div>
             <div class="text-sm text-base-content/60">Remaining bet allowance today</div>
+          </div>
+          <div class="p-6 rounded-xl bg-base-100 shadow-sm" id="pool-balance-card">
+            <div class="text-4xl mb-2">🏦</div>
+            <div class="text-3xl font-bold text-base-content">{@pool_balance}</div>
+            <div class="text-sm text-base-content/60">Overflow pool</div>
           </div>
         </div>
 
@@ -235,6 +240,7 @@ defmodule DdbmWeb.BettingLive do
     socket
     |> assign(:balance, Economy.balance(user_id))
     |> assign(:remaining_allowance, Betting.remaining_daily_allowance(user_id))
+    |> assign(:pool_balance, Economy.pool_balance(guild_id))
     |> assign(:open_matches, open_matches)
     |> assign(
       :bet_form,

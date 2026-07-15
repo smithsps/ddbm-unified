@@ -495,6 +495,31 @@ let
         in
         drv.override (workarounds.elixirMake { } drv);
 
+      finch =
+        let
+          version = "0.21.0";
+          drv = buildMix {
+            inherit version;
+            name = "finch";
+            appConfigPath = ./config;
+
+            src = fetchHex {
+              inherit version;
+              pkg = "finch";
+              sha256 = "87dc6e169794cb2570f75841a19da99cfde834249568f2a5b121b809588a4377";
+            };
+
+            beamDeps = [
+              mime
+              mint
+              nimble_options
+              nimble_pool
+              telemetry
+            ];
+          };
+        in
+        drv;
+
       forecastle =
         let
           version = "0.1.3";
@@ -610,6 +635,61 @@ let
               inherit version;
               pkg = "mime";
               sha256 = "6171188e399ee16023ffc5b76ce445eb6d9672e2e241d2df6050f3c771e80ccd";
+            };
+          };
+        in
+        drv;
+
+      mint =
+        let
+          version = "1.7.1";
+          drv = buildMix {
+            inherit version;
+            name = "mint";
+            appConfigPath = ./config;
+
+            src = fetchHex {
+              inherit version;
+              pkg = "mint";
+              sha256 = "fceba0a4d0f24301ddee3024ae116df1c3f4bb7a563a731f45fdfeb9d39a231b";
+            };
+
+            beamDeps = [
+              hpax
+            ];
+          };
+        in
+        drv;
+
+      nimble_options =
+        let
+          version = "1.1.1";
+          drv = buildMix {
+            inherit version;
+            name = "nimble_options";
+            appConfigPath = ./config;
+
+            src = fetchHex {
+              inherit version;
+              pkg = "nimble_options";
+              sha256 = "821b2470ca9442c4b6984882fe9bb0389371b8ddec4d45a9504f00a66f650b44";
+            };
+          };
+        in
+        drv;
+
+      nimble_pool =
+        let
+          version = "1.1.0";
+          drv = buildMix {
+            inherit version;
+            name = "nimble_pool";
+            appConfigPath = ./config;
+
+            src = fetchHex {
+              inherit version;
+              pkg = "nimble_pool";
+              sha256 = "af2e4e6b34197db81f7aad230c1118eac993acc0dae6bc83bac0126d4ae0813a";
             };
           };
         in
@@ -881,6 +961,30 @@ let
         in
         drv;
 
+      req =
+        let
+          version = "0.6.2";
+          drv = buildMix {
+            inherit version;
+            name = "req";
+            appConfigPath = ./config;
+
+            src = fetchHex {
+              inherit version;
+              pkg = "req";
+              sha256 = "cc9cd30a2ddd04989929b887178e1610c940456d962c6c3a52df6146d2eef9bf";
+            };
+
+            beamDeps = [
+              finch
+              jason
+              mime
+              plug
+            ];
+          };
+        in
+        drv;
+
       tailwind =
         let
           version = "0.4.1";
@@ -970,9 +1074,11 @@ let
             };
 
             beamDeps = [
+              finch
               gun
               jason
               mime
+              mint
               telemetry
             ];
           };

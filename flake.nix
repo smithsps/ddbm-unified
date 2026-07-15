@@ -126,6 +126,41 @@
             runHook postInstall
           '';
         };
+        packages.dockerImage =
+          let
+            ddbmPkg = self.packages.${system}.default;
+            startScript = pkgs.writeShellScript "ddbm-start" ''
+              set -e
+              ${ddbmPkg}/bin/ddbm eval "Ddbm.Release.migrate()"
+              exec ${ddbmPkg}/bin/ddbm start
+            '';
+          in
+          pkgs.dockerTools.buildLayeredImage {
+            name = "ddbm";
+            tag = "latest";
+            contents = [
+              ddbmPkg
+              pkgs.bash
+              pkgs.coreutils
+              pkgs.cacert
+            ];
+            fakeRootCommands = ''
+              mkdir -p /bin /tmp /tmp/ddbm /data
+              ln -sf ${pkgs.bash}/bin/bash /bin/sh
+              ln -sf ${pkgs.bash}/bin/bash /bin/bash
+              chmod 1777 /tmp
+            '';
+            enableFakechroot = true;
+            config = {
+              Cmd = [ "${startScript}" ];
+              Env = [
+                "PHX_SERVER=true"
+                "PORT=4000"
+                "DATABASE_PATH=/data/ddbm.db"
+                "RELEASE_TMP=/tmp/ddbm"
+              ];
+            };
+          };
       }
     ) // {
       nixosModules.default = { config, lib, pkgs, ... }: {

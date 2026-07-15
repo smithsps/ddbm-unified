@@ -19,7 +19,9 @@ defmodule Ddbm.Economy.Config do
     daily_house_stake_cap: 500,
     match_exposure_cap: 500,
     default_locks_in_minutes: 10,
-    max_open_matches_per_creator: 2
+    max_open_matches_per_creator: 2,
+    auto_match_locks_in_minutes: 5,
+    auto_result_timeout_minutes: 45
   ]
 
   @doc "Returns all knobs as a keyword list (defaults merged with overrides)."

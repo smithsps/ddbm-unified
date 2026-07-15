@@ -134,7 +134,46 @@ defmodule Ddbm.EconomyTest do
     end
   end
 
+  describe "pool_user_id/1 and pool_balance/2" do
+    test "derives the pseudo-user id from the guild id (string or integer)" do
+      assert Economy.pool_user_id("g1") == "pool:g1"
+      assert Economy.pool_user_id(42) == "pool:42"
+    end
+
+    test "sums the pool's ledger entries per guild" do
+      assert Economy.pool_balance("g1") == 0
+
+      {:ok, _} = Economy.credit(Economy.pool_user_id("g1"), 100, "pool_deposit", "match:1")
+      {:ok, _} = Economy.credit(Economy.pool_user_id("g2"), 30, "pool_deposit", "match:2")
+      {:ok, _} = Economy.debit(Economy.pool_user_id("g1"), 40, "pool_withdrawal", "match:3")
+
+      assert Economy.pool_balance("g1") == 60
+      assert Economy.pool_balance("g2") == 30
+    end
+
+    test "pool entries are idempotent per match ref" do
+      pool = Economy.pool_user_id("g1")
+      {:ok, _} = Economy.credit(pool, 100, "pool_deposit", "match:1")
+      assert {:error, %Ecto.Changeset{}} = Economy.credit(pool, 100, "pool_deposit", "match:1")
+      assert Economy.pool_balance("g1") == 100
+    end
+  end
+
   describe "coin_leaderboard/1 and betting_pl_by_user/0" do
+    test "excludes pool pseudo-users" do
+      {:ok, _} = Economy.credit("human", 100, "admin_adjust", "a")
+      {:ok, _} = Economy.credit(Economy.pool_user_id("g1"), 9_999, "pool_deposit", "match:1")
+      # Even bet-reason entries under a pool user must stay out of the P/L map.
+      {:ok, _} = Economy.credit(Economy.pool_user_id("g1"), 10, "bet_payout", "weird")
+      {:ok, _} = Economy.debit("human", 50, "bet_stake", "bet-1")
+
+      board = Economy.coin_leaderboard()
+      assert Enum.map(board, & &1.user_id) == ["human"]
+
+      pl = Economy.betting_pl_by_user()
+      assert Map.keys(pl) == ["human"]
+    end
+
     test "ranks balances high-to-low and sums betting P/L by user" do
       {:ok, _} = Economy.credit("rich", 300, "admin_adjust", "a")
       {:ok, _} = Economy.credit("mid", 200, "admin_adjust", "a")

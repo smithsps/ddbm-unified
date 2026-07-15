@@ -33,6 +33,31 @@ defmodule Ddbm.Economy do
     |> Kernel.||(0)
   end
 
+  ## Overflow pool
+
+  @doc """
+  The ledger pseudo-user holding a guild's pari-mutuel overflow pool. Pool
+  entries reuse the normal ledger (reasons `pool_deposit`/`pool_withdrawal`,
+  ref `\"match:<id>\"`), so they are auditable and idempotent per match.
+  """
+  @spec pool_user_id(String.t() | integer()) :: String.t()
+  def pool_user_id(guild_id), do: "pool:" <> to_string(guild_id)
+
+  @doc """
+  Returns a guild's overflow-pool balance. Pass a `repo` (default `Ddbm.Repo`)
+  so callers inside a transaction (bet payout) read through the transaction's
+  connection.
+  """
+  @spec pool_balance(String.t() | integer(), Ecto.Repo.t()) :: integer()
+  def pool_balance(guild_id, repo \\ Repo) do
+    user_id = pool_user_id(guild_id)
+
+    LedgerEntry
+    |> where([e], e.user_id == ^user_id)
+    |> repo.aggregate(:sum, :amount)
+    |> Kernel.||(0)
+  end
+
   ## Building blocks
 
   @doc """
@@ -264,6 +289,7 @@ defmodule Ddbm.Economy do
     limit = Keyword.get(opts, :limit, 100)
 
     LedgerEntry
+    |> where([e], not like(e.user_id, "pool:%"))
     |> group_by([e], e.user_id)
     |> select([e], %{user_id: e.user_id, balance: sum(e.amount)})
     |> order_by([e], desc: sum(e.amount))
@@ -278,6 +304,7 @@ defmodule Ddbm.Economy do
   def betting_pl_by_user do
     LedgerEntry
     |> where([e], e.reason in ["bet_stake", "bet_payout", "bet_refund"])
+    |> where([e], not like(e.user_id, "pool:%"))
     |> group_by([e], e.user_id)
     |> select([e], {e.user_id, sum(e.amount)})
     |> Repo.all()

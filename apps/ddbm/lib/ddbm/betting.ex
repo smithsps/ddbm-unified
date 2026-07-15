@@ -23,9 +23,10 @@ defmodule Ddbm.Betting do
 
   @doc """
   Subscribes the calling process to betting change notifications. Messages are
-  `{:match_changed, match_id, guild_id}`. Both the web UI and the Discord
-  `MatchBoard` subscribe so they can refresh in response to actions taken on the
-  other side.
+  `{:match_changed, match_id, guild_id}` and `{:betting_notice, guild_id, text}`
+  (a human-readable notice for the Discord betting channel). Both the web UI
+  and the Discord `MatchBoard` subscribe so they can refresh in response to
+  actions taken on the other side.
   """
   def subscribe do
     Phoenix.PubSub.subscribe(@pubsub, @topic)
@@ -39,6 +40,12 @@ defmodule Ddbm.Betting do
       {:match_changed, match_id, to_string(guild_id)}
     )
 
+    :ok
+  end
+
+  # Broadcasts a free-form notice for the Discord betting channel.
+  defp broadcast_notice(guild_id, text) do
+    Phoenix.PubSub.broadcast(@pubsub, @topic, {:betting_notice, to_string(guild_id), text})
     :ok
   end
 
@@ -181,6 +188,121 @@ defmodule Ddbm.Betting do
       |> Repo.insert()
       |> tap_ok(fn match -> notify(match.id, match.guild_id) end)
     end
+  end
+
+  @doc """
+  Opens an auto-betting match for a detected Riot game. Like `open_match/1`
+  but with no per-creator cap: `created_by` is `"system"`, `auto` is true, and
+  the riot correlation fields are stored. `locks_at` defaults to now +
+  `Config.auto_match_locks_in_minutes()`.
+
+  Accepts an atom-keyed map with `:guild_id`, `:title`, `:riot_game_id`,
+  optional `:riot_platform_id`, `:riot_match_id`, `:subject_discord_id`, and
+  `:locks_in_minutes`.
+
+  Returns `{:ok, match}`, or `{:error, :duplicate_game}` when a match for this
+  `riot_game_id` already exists (the partial unique index makes the worker
+  idempotent across ticks).
+  """
+  def open_auto_match(attrs) do
+    locks_in = attrs[:locks_in_minutes] || Config.auto_match_locks_in_minutes()
+
+    locks_at =
+      DateTime.utc_now()
+      |> DateTime.add(locks_in * 60, :second)
+      |> DateTime.truncate(:second)
+
+    %Match{}
+    |> Match.create_changeset(%{
+      guild_id: to_string(attrs[:guild_id]),
+      title: attrs[:title],
+      subject_discord_id: attrs[:subject_discord_id] && to_string(attrs[:subject_discord_id]),
+      created_by: "system",
+      state: "open",
+      locks_at: locks_at,
+      auto: true,
+      riot_game_id: to_string(attrs[:riot_game_id]),
+      riot_platform_id: attrs[:riot_platform_id],
+      riot_match_id: attrs[:riot_match_id],
+      auto_status: "watching"
+    })
+    |> Repo.insert()
+    |> case do
+      {:ok, match} ->
+        notify(match.id, match.guild_id)
+        {:ok, match}
+
+      {:error, %Ecto.Changeset{} = changeset} ->
+        if riot_game_conflict?(changeset) do
+          {:error, :duplicate_game}
+        else
+          {:error, changeset}
+        end
+    end
+  end
+
+  defp riot_game_conflict?(%Ecto.Changeset{errors: errors}) do
+    Enum.any?(errors, fn {field, {_msg, opts}} ->
+      field == :riot_game_id and opts[:constraint] == :unique
+    end)
+  end
+
+  @doc """
+  Returns the subset of `riot_game_ids` that already have a match (any state).
+  Used by the worker to skip games it has already opened, resolved, or that
+  were manually handled.
+  """
+  def existing_riot_game_ids(riot_game_ids) when is_list(riot_game_ids) do
+    Match
+    |> where([m], m.riot_game_id in ^riot_game_ids)
+    |> select([m], m.riot_game_id)
+    |> Repo.all()
+    |> MapSet.new()
+  end
+
+  @doc "Lists auto matches that are still open or locked (bets preloaded)."
+  def list_auto_pending_matches do
+    Match
+    |> where([m], m.auto == true and m.state in ["open", "locked"])
+    |> order_by([m], asc: m.inserted_at)
+    |> Repo.all()
+    |> Repo.preload(:bets)
+  end
+
+  @doc """
+  Marks an auto match's game as ended (it disappeared from the live feed):
+  `auto_status` becomes `"awaiting_result"` and `game_ended_at` is stored so
+  the result-poll timeout can be measured.
+  """
+  def mark_game_ended(%Match{} = match, %DateTime{} = ended_at) do
+    match
+    |> Match.auto_status_changeset(%{
+      auto_status: "awaiting_result",
+      game_ended_at: DateTime.truncate(ended_at, :second)
+    })
+    |> Repo.update()
+    |> tap_ok(fn m -> notify(m.id, m.guild_id) end)
+  end
+
+  @doc """
+  Marks an auto match abandoned (no result arrived within the timeout) and
+  broadcasts a `{:betting_notice, guild_id, text}` asking for manual
+  resolution. The match stays open/locked so an admin can still resolve or
+  cancel it.
+  """
+  def mark_abandoned(%Match{} = match) do
+    match
+    |> Match.auto_status_changeset(%{auto_status: "abandoned"})
+    |> Repo.update()
+    |> tap_ok(fn m ->
+      notify(m.id, m.guild_id)
+
+      broadcast_notice(
+        m.guild_id,
+        "⚠️ No result arrived for match ##{m.id} (**#{m.title}**). " <>
+          "Please resolve or cancel it manually with `/bet resolve` or `/bet cancel`."
+      )
+    end)
   end
 
   # Runs `fun` for its side effects on the `{:ok, value}` path, returning the
@@ -422,15 +544,37 @@ defmodule Ddbm.Betting do
     end
   end
 
+  @doc """
+  Resolves a match with `outcome` on behalf of the system (Riot auto-betting).
+  Bypasses actor checks and the pending-confirmation branch: the Riot result is
+  authoritative. The in-transaction state re-guard in the payout keeps this
+  race-safe against a concurrent manual resolve.
+
+  Returns `{:ok, :resolved, match}` or `{:error, reason}`.
+  """
+  def system_resolve_match(%Match{} = match, outcome) do
+    cond do
+      outcome not in ["win", "lose"] ->
+        {:error, :invalid_outcome}
+
+      match.state not in ["open", "locked"] ->
+        {:error, :not_resolvable}
+
+      true ->
+        pay_out(match, outcome, "system", nil)
+    end
+  end
+
   defp resolver_has_stake?(match_id, user_id) do
     Bet
     |> where([b], b.match_id == ^match_id and b.user_id == ^to_string(user_id))
     |> Repo.exists?()
   end
 
-  # Runs the whole resolution in one transaction: re-guard state, compute
-  # payouts, update the match, pay winners, mark losers. Idempotent by state
-  # guard + the ledger unique index (ref = bet id).
+  # Runs the whole resolution in one transaction: re-guard state, read the
+  # guild's overflow pool, compute payouts, update the match, pay winners, mark
+  # losers, and apply the pool movement. Idempotent by state guard + the ledger
+  # unique index (ref = bet id for payouts, "match:<id>" for pool entries).
   defp pay_out(%Match{} = match, outcome, resolved_by, confirmed_by) do
     Repo.transaction(fn ->
       m = Repo.get!(Match, match.id)
@@ -440,7 +584,10 @@ defmodule Ddbm.Betting do
       end
 
       bets = list_bets(m.id)
-      %{winners: winners, losers: losers} = compute_payouts(bets, outcome)
+      pool_balance = Economy.pool_balance(m.guild_id, Repo)
+
+      %{winners: winners, losers: losers, pool_delta: pool_delta} =
+        compute_payouts(bets, outcome, pool_balance)
 
       {:ok, updated} =
         m
@@ -466,6 +613,8 @@ defmodule Ddbm.Betting do
         {:ok, _} = bet |> Bet.status_changeset(%{status: "lost", payout: 0}) |> Repo.update()
       end)
 
+      apply_pool_delta(m, pool_delta)
+
       {:resolved, updated}
     end)
     |> case do
@@ -478,20 +627,52 @@ defmodule Ddbm.Betting do
     end
   end
 
+  # Moves the computed pool delta for a match (inside the payout transaction).
+  # Positive -> deposit surplus losing stakes; negative -> withdraw the pool
+  # draw that funded winner payouts. Idempotent via ref "match:<id>".
+  defp apply_pool_delta(_match, 0), do: :ok
+
+  defp apply_pool_delta(%Match{} = match, delta) do
+    pool_user = Economy.pool_user_id(match.guild_id)
+    ref = "match:#{match.id}"
+
+    result =
+      if delta > 0 do
+        Economy.credit(pool_user, delta, "pool_deposit", ref)
+      else
+        Economy.debit_within(Repo, pool_user, -delta, "pool_withdrawal", ref)
+      end
+
+    case result do
+      {:ok, _entry} -> :ok
+      {:error, reason} -> Repo.rollback({:pool_failed, reason})
+    end
+  end
+
   @doc """
   Pure payout computation. Given a list of bets (each with `:side`, `:amount`,
-  `:user_id`, and `:id`) and the winning `outcome`, returns
-  `%{winners: [%{bet:, winnings:, total:}], losers: [bet], winning_stakes:,
-  losing_stakes:, allowed_winnings:}`.
+  `:user_id`, and `:id`), the winning `outcome`, and the guild's overflow
+  `pool_balance` (default 0, which reproduces the pool-less behavior exactly),
+  returns `%{winners: [%{bet:, winnings:, total:}], losers: [bet],
+  winning_stakes:, losing_stakes:, allowed_winnings:, pool_delta:, pool_draw:,
+  minted:}`.
 
   - `winning_stakes` = sum of stakes on the winning side.
   - `losing_stakes` = sum of stakes on the losing side.
-  - `allowed_winnings = min(winning_stakes, losing_stakes + match_exposure_cap)`.
+  - `allowed_winnings = min(winning_stakes, losing_stakes + pool_balance +
+    match_exposure_cap)`.
   - Per winner: `winnings = floor(stake * allowed_winnings / winning_stakes)`;
-    `total = stake + winnings` (indivisible remainders are simply not minted).
-  - No winners: everyone is a loser (stakes stay burned).
+    `total = stake + winnings`.
+  - `shortfall = max(0, paid - losing_stakes)` is funded pool-first:
+    `pool_draw = min(pool_balance, shortfall)`; only the rest is house-minted
+    (`minted = shortfall - pool_draw`).
+  - `pool_delta` is the signed net pool movement: surplus losing stakes and
+    flooring remainders flow in (`max(0, losing_stakes - paid)`); the pool draw
+    flows out.
+  - No winners: all losing stakes flow into the pool (`pool_delta =
+    losing_stakes`) instead of being burned.
   """
-  def compute_payouts(bets, outcome) do
+  def compute_payouts(bets, outcome, pool_balance \\ 0) do
     {winners, losers} = Enum.split_with(bets, &(&1.side == outcome))
     winning_stakes = winners |> Enum.map(& &1.amount) |> Enum.sum()
     losing_stakes = losers |> Enum.map(& &1.amount) |> Enum.sum()
@@ -502,10 +683,14 @@ defmodule Ddbm.Betting do
         losers: losers,
         winning_stakes: 0,
         losing_stakes: losing_stakes,
-        allowed_winnings: 0
+        allowed_winnings: 0,
+        pool_delta: losing_stakes,
+        pool_draw: 0,
+        minted: 0
       }
     else
-      allowed_winnings = min(winning_stakes, losing_stakes + Config.match_exposure_cap())
+      allowed_winnings =
+        min(winning_stakes, losing_stakes + pool_balance + Config.match_exposure_cap())
 
       winner_payouts =
         Enum.map(winners, fn bet ->
@@ -513,12 +698,21 @@ defmodule Ddbm.Betting do
           %{bet: bet, winnings: winnings, total: bet.amount + winnings}
         end)
 
+      paid = winner_payouts |> Enum.map(& &1.winnings) |> Enum.sum()
+      shortfall = max(0, paid - losing_stakes)
+      pool_draw = min(pool_balance, shortfall)
+      minted = shortfall - pool_draw
+      pool_delta = max(0, losing_stakes - paid) - pool_draw
+
       %{
         winners: winner_payouts,
         losers: losers,
         winning_stakes: winning_stakes,
         losing_stakes: losing_stakes,
-        allowed_winnings: allowed_winnings
+        allowed_winnings: allowed_winnings,
+        pool_delta: pool_delta,
+        pool_draw: pool_draw,
+        minted: minted
       }
     end
   end
@@ -539,31 +733,50 @@ defmodule Ddbm.Betting do
         {:error, :not_cancelable}
 
       true ->
-        Repo.transaction(fn ->
-          m = Repo.get!(Match, match.id)
+        do_cancel(match)
+    end
+  end
 
-          if m.state not in ["open", "locked"] do
-            Repo.rollback(:not_cancelable)
+  @doc """
+  Cancels a match on behalf of the system (Riot auto-betting, e.g. a remake)
+  and refunds every active bet. Same transaction body as `cancel_match/2`,
+  skipping only the actor check. Pools are never touched on cancel.
+  """
+  def system_cancel_match(%Match{} = match) do
+    if match.state in ["open", "locked"] do
+      do_cancel(match)
+    else
+      {:error, :not_cancelable}
+    end
+  end
+
+  # Cancels + refunds in one transaction, re-guarding state. Idempotent by
+  # state guard + the ledger unique index (ref = bet id).
+  defp do_cancel(%Match{} = match) do
+    Repo.transaction(fn ->
+      m = Repo.get!(Match, match.id)
+
+      if m.state not in ["open", "locked"] do
+        Repo.rollback(:not_cancelable)
+      end
+
+      bets = list_bets(m.id)
+
+      Enum.each(bets, fn bet ->
+        if bet.status == "active" do
+          case Economy.credit(bet.user_id, bet.amount, "bet_refund", to_string(bet.id)) do
+            {:ok, _} -> :ok
+            {:error, reason} -> Repo.rollback({:refund_failed, reason})
           end
 
-          bets = list_bets(m.id)
+          {:ok, _} = bet |> Bet.status_changeset(%{status: "refunded"}) |> Repo.update()
+        end
+      end)
 
-          Enum.each(bets, fn bet ->
-            if bet.status == "active" do
-              case Economy.credit(bet.user_id, bet.amount, "bet_refund", to_string(bet.id)) do
-                {:ok, _} -> :ok
-                {:error, reason} -> Repo.rollback({:refund_failed, reason})
-              end
-
-              {:ok, _} = bet |> Bet.status_changeset(%{status: "refunded"}) |> Repo.update()
-            end
-          end)
-
-          {:ok, updated} = m |> Match.state_changeset(%{state: "canceled"}) |> Repo.update()
-          updated
-        end)
-        |> tap_ok(fn m -> notify(m.id, m.guild_id) end)
-    end
+      {:ok, updated} = m |> Match.state_changeset(%{state: "canceled"}) |> Repo.update()
+      updated
+    end)
+    |> tap_ok(fn m -> notify(m.id, m.guild_id) end)
   end
 
   ## Discord message bookkeeping

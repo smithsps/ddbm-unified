@@ -36,6 +36,9 @@ config :ddbm, Oban,
 # Disable Discord bot in test
 config :ddbm_discord, start_bot: false
 
+# Route lolstats API calls through Req.Test stubs (no real HTTP in tests).
+config :ddbm, Ddbm.Lolstats.Client, req_options: [plug: {Req.Test, Ddbm.Lolstats.Client}]
+
 # All outbound Discord REST calls go through the DiscordApi seam; tests use a
 # Mox mock so nothing ever reaches Discord.
 config :ddbm_discord, discord_api: DdbmDiscord.DiscordApiMock

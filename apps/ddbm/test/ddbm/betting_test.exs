@@ -266,6 +266,255 @@ defmodule Ddbm.BettingTest do
     end
   end
 
+  describe "open_auto_match/1 and system resolution" do
+    defp open_auto(riot_game_id, opts \\ []) do
+      {:ok, match} =
+        Betting.open_auto_match(%{
+          guild_id: @guild,
+          title: Keyword.get(opts, :title, "Will Alice win? (League)"),
+          subject_discord_id: Keyword.get(opts, :subject, "subject-1"),
+          riot_game_id: riot_game_id,
+          riot_platform_id: "NA1",
+          riot_match_id: "NA1_#{riot_game_id}"
+        })
+
+      match
+    end
+
+    test "creates a system-owned auto match with riot fields" do
+      match = open_auto("g-100")
+
+      assert match.auto
+      assert match.created_by == "system"
+      assert match.state == "open"
+      assert match.auto_status == "watching"
+      assert match.riot_game_id == "g-100"
+      assert match.riot_match_id == "NA1_g-100"
+      assert DateTime.compare(match.locks_at, DateTime.utc_now()) == :gt
+    end
+
+    test "has no per-creator cap, but dedupes on riot_game_id" do
+      # More auto matches than max_open_matches_per_creator (2) is fine.
+      for i <- 1..3, do: open_auto("g-#{i}")
+
+      assert {:error, :duplicate_game} =
+               Betting.open_auto_match(%{
+                 guild_id: @guild,
+                 title: "dupe",
+                 riot_game_id: "g-1"
+               })
+    end
+
+    test "system_resolve_match/2 pays out without confirmation even when bettors exist" do
+      match = open_auto("g-1")
+      {:ok, _} = Betting.place_bet(match, "alice", "win", 100)
+      {:ok, _} = Betting.place_bet(match, "bob", "lose", 100)
+
+      assert {:ok, :resolved, resolved} = Betting.system_resolve_match(match, "win")
+      assert resolved.state == "resolved"
+      assert resolved.resolved_by == "system"
+      refute Betting.pending_confirmation?(resolved)
+      # 500 grant - 100 stake + 200 payout (stake back + matched winnings).
+      assert Economy.balance("alice") == 600
+    end
+
+    test "system_resolve_match/2 rejects double resolution and bad outcomes" do
+      match = open_auto("g-1")
+      {:ok, :resolved, resolved} = Betting.system_resolve_match(match, "win")
+
+      assert {:error, :not_resolvable} = Betting.system_resolve_match(resolved, "win")
+      assert {:error, :invalid_outcome} = Betting.system_resolve_match(match, "draw")
+    end
+
+    test "system_cancel_match/1 refunds like a manual cancel, but only pre-resolution" do
+      match = open_auto("g-1")
+      {:ok, _} = Betting.place_bet(match, "alice", "win", 100)
+
+      assert {:ok, canceled} = Betting.system_cancel_match(match)
+      assert canceled.state == "canceled"
+      assert Economy.balance("alice") == 500
+
+      assert {:error, :not_cancelable} = Betting.system_cancel_match(canceled)
+    end
+
+    test "mark_game_ended/2 and mark_abandoned/1 update auto status and notify" do
+      Betting.subscribe()
+      match = open_auto("g-1")
+
+      {:ok, ended} = Betting.mark_game_ended(match, DateTime.utc_now())
+      assert ended.auto_status == "awaiting_result"
+      assert ended.game_ended_at != nil
+
+      {:ok, abandoned} = Betting.mark_abandoned(ended)
+      assert abandoned.auto_status == "abandoned"
+      assert abandoned.state == "open"
+
+      assert_receive {:betting_notice, @guild, text}
+      assert text =~ "##{match.id}"
+    end
+
+    test "existing_riot_game_ids/1 reports known games in any state" do
+      match = open_auto("g-1")
+      {:ok, _} = Betting.system_cancel_match(match)
+      open_auto("g-2")
+
+      ids = Betting.existing_riot_game_ids(["g-1", "g-2", "g-3"])
+      assert MapSet.member?(ids, "g-1")
+      assert MapSet.member?(ids, "g-2")
+      refute MapSet.member?(ids, "g-3")
+    end
+  end
+
+  describe "compute_payouts/3 with an overflow pool" do
+    defp cap!(value) do
+      prev = Application.get_env(:ddbm, Ddbm.Economy, [])
+      Application.put_env(:ddbm, Ddbm.Economy, Keyword.put(prev, :match_exposure_cap, value))
+      on_exit(fn -> Application.put_env(:ddbm, Ddbm.Economy, prev) end)
+    end
+
+    test "zero pool reproduces the pool-less math with zeroed pool fields" do
+      bets = [bet(1, "a", "win", 100), bet(2, "b", "lose", 100)]
+
+      result = Betting.compute_payouts(bets, "win", 0)
+      assert result == Betting.compute_payouts(bets, "win")
+      assert %{pool_delta: 0, pool_draw: 0, minted: 0, allowed_winnings: 100} = result
+    end
+
+    test "no winners: losing stakes flow into the pool instead of burning" do
+      bets = [bet(1, "a", "lose", 100), bet(2, "b", "lose", 50)]
+
+      assert %{winners: [], pool_delta: 150, pool_draw: 0, minted: 0} =
+               Betting.compute_payouts(bets, "win", 40)
+    end
+
+    test "surplus losing stakes deposit into the pool" do
+      bets = [bet(1, "a", "win", 100), bet(2, "b", "lose", 250)]
+
+      %{winners: [w], pool_delta: delta, pool_draw: 0, minted: 0} =
+        Betting.compute_payouts(bets, "win", 0)
+
+      # Winner is fully matched (100); the unpaid 150 of losing stakes pools.
+      assert w.winnings == 100
+      assert delta == 150
+    end
+
+    test "the pool raises allowed winnings and funds shortfall before minting" do
+      # ws = 750, no losers, pool 100, cap 500 -> allowed = 600.
+      bets = for i <- 1..3, do: bet(i, "u#{i}", "win", 250)
+
+      %{winners: winners, allowed_winnings: 600, pool_draw: 100, minted: 500, pool_delta: -100} =
+        Betting.compute_payouts(bets, "win", 100)
+
+      assert Enum.all?(winners, &(&1.winnings == 200))
+    end
+
+    test "minting stays capped at the exposure cap once the pool is drained" do
+      cap!(50)
+      bets = [bet(1, "a", "win", 250)]
+
+      %{winners: [w], pool_draw: 30, minted: 50, pool_delta: -30} =
+        Betting.compute_payouts(bets, "win", 30)
+
+      # allowed = min(250, 0 + 30 + 50) = 80.
+      assert w.winnings == 80
+    end
+
+    test "flooring remainders land in the pool" do
+      cap!(0)
+      # ws = 6, losers 5 -> allowed 5; each winner floors to 2; remainder 1 pools.
+      bets = [bet(1, "a", "win", 3), bet(2, "b", "win", 3), bet(3, "c", "lose", 5)]
+
+      assert %{pool_delta: 1, pool_draw: 0, minted: 0} = Betting.compute_payouts(bets, "win", 0)
+    end
+  end
+
+  describe "overflow pool end-to-end (pay_out transaction)" do
+    test "surplus deposits into the pool, then funds a later shortfall in the same guild" do
+      # Match 1: winner matched 100, surplus 100 of losing stakes -> pool.
+      m1 = open_match("creator")
+      {:ok, _} = Betting.place_bet(m1, "alice", "win", 100)
+      {:ok, _} = Betting.place_bet(m1, "bob", "lose", 200)
+      {:ok, :resolved, _} = Betting.resolve_match(m1, "win", "creator")
+
+      assert Economy.pool_balance(@guild) == 100
+
+      deposit =
+        Repo.get_by(LedgerEntry,
+          user_id: Economy.pool_user_id(@guild),
+          reason: "pool_deposit"
+        )
+
+      assert deposit.amount == 100
+      assert deposit.ref_id == "match:#{m1.id}"
+
+      # Match 2: one-sided winner; shrink the cap so the pool must contribute.
+      prev = Application.get_env(:ddbm, Ddbm.Economy, [])
+      Application.put_env(:ddbm, Ddbm.Economy, Keyword.put(prev, :match_exposure_cap, 50))
+      on_exit(fn -> Application.put_env(:ddbm, Ddbm.Economy, prev) end)
+
+      m2 = open_match("creator")
+      {:ok, _} = Betting.place_bet(m2, "charlie", "win", 250)
+      {:ok, :resolved, _} = Betting.resolve_match(m2, "win", "creator")
+
+      # allowed = min(250, 0 + 100 pool + 50 cap) = 150; pool fully drained.
+      assert Economy.pool_balance(@guild) == 0
+      assert Economy.balance("charlie") == 500 - 250 + 250 + 150
+
+      withdrawal =
+        Repo.get_by(LedgerEntry,
+          user_id: Economy.pool_user_id(@guild),
+          reason: "pool_withdrawal"
+        )
+
+      assert withdrawal.amount == -100
+      assert withdrawal.ref_id == "match:#{m2.id}"
+    end
+
+    test "pools are per guild" do
+      m1 = open_match("creator")
+      {:ok, _} = Betting.place_bet(m1, "alice", "win", 100)
+      {:ok, _} = Betting.place_bet(m1, "bob", "lose", 200)
+      {:ok, :resolved, _} = Betting.resolve_match(m1, "win", "creator")
+      assert Economy.pool_balance(@guild) == 100
+
+      {:ok, m2} = Betting.open_match(%{guild_id: "g2", title: "other guild", created_by: "c2"})
+      {:ok, _} = Betting.place_bet(m2, "dave", "win", 100)
+      {:ok, :resolved, _} = Betting.resolve_match(m2, "win", "c2")
+
+      # g2's shortfall was house-minted; g1's pool is untouched, g2's is empty.
+      assert Economy.pool_balance(@guild) == 100
+      assert Economy.pool_balance("g2") == 0
+      assert Economy.balance("dave") == 500 - 100 + 200
+    end
+
+    test "a rejected re-resolution mints no extra pool entries" do
+      match = open_match("creator")
+      {:ok, _} = Betting.place_bet(match, "alice", "win", 100)
+      {:ok, _} = Betting.place_bet(match, "bob", "lose", 200)
+      {:ok, :resolved, resolved} = Betting.resolve_match(match, "win", "creator")
+
+      deposits = ledger_count("pool_deposit")
+      assert {:error, :not_resolvable} = Betting.resolve_match(resolved, "win", "creator")
+      assert ledger_count("pool_deposit") == deposits
+      assert Economy.pool_balance(@guild) == 100
+    end
+
+    test "cancel leaves the pool untouched" do
+      # Seed the guild pool.
+      {:ok, _} = Economy.credit(Economy.pool_user_id(@guild), 100, "pool_deposit", "match:999")
+
+      match = open_match("creator")
+      {:ok, _} = Betting.place_bet(match, "alice", "win", 100)
+      {:ok, _} = Betting.place_bet(match, "bob", "lose", 50)
+      {:ok, _} = Betting.cancel_match(match, "creator")
+
+      assert Economy.pool_balance(@guild) == 100
+      assert ledger_count("pool_withdrawal") == 0
+      # Only the seed entry exists.
+      assert ledger_count("pool_deposit") == 1
+    end
+  end
+
   describe "cancel_match/2" do
     test "refunds every active bet and marks the match canceled" do
       match = open_match("creator")

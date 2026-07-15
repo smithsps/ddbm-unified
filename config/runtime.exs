@@ -42,6 +42,32 @@ if discord_token = env["DISCORD_TOKEN"] || System.get_env("DISCORD_TOKEN") do
   if bot_channel_id = env["DISCORD_BOT_CHANNEL"] || System.get_env("DISCORD_BOT_CHANNEL") do
     config :ddbm_discord, bot_channel_id: String.to_integer(bot_channel_id)
   end
+
+  # Dedicated betting channel: all betting traffic (match embeds, results,
+  # notices) goes here. Falls back to bot_channel_id when unset (read-time
+  # fallback in DdbmDiscord.MatchBoard).
+  if betting_channel_id =
+       env["DISCORD_BETTING_CHANNEL"] || System.get_env("DISCORD_BETTING_CHANNEL") do
+    config :ddbm_discord, betting_channel_id: String.to_integer(betting_channel_id)
+  end
+end
+
+# Riot auto-betting (lolstats-friends integration). Unset LOLSTATS_API_URL
+# turns the whole feature off (the worker no-ops).
+if lolstats_url = env["LOLSTATS_API_URL"] || System.get_env("LOLSTATS_API_URL") do
+  config :ddbm, Ddbm.Lolstats.Client, base_url: lolstats_url
+end
+
+if riot_guild_id = env["DISCORD_GUILD_ID"] || System.get_env("DISCORD_GUILD_ID") do
+  config :ddbm, :riot_betting_guild_id, riot_guild_id
+end
+
+if riot_queues = env["RIOT_BETTING_QUEUES"] || System.get_env("RIOT_BETTING_QUEUES") do
+  config :ddbm,
+         :riot_betting_queues,
+         riot_queues
+         |> String.split(",")
+         |> Enum.map(&(&1 |> String.trim() |> String.to_integer()))
 end
 
 # Admin Discord IDs configuration

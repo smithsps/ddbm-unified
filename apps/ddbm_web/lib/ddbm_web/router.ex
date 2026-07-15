@@ -52,6 +52,7 @@ defmodule DdbmWeb.Router do
       live "/tokens/give", GiveLive, :index
       live "/betting", BettingLive, :index
       live "/admin", AdminLive, :index
+      live "/admin/riot-links", AdminRiotLinksLive, :index
     end
   end
 

@@ -39,6 +39,11 @@ defmodule DdbmWeb.BettingLiveTest do
     |> form("#bet-form", bet: %{match_id: to_string(match.id), side: "win", amount: "100"})
     |> render_submit()
 
+    # Synchronize: place_bet broadcast a {:match_changed, ...} the view reloads
+    # on; drain it before the test exits so no DB query is killed mid-flight
+    # (a killed query can hold SQLite's write lock into the next test's setup).
+    _ = render(view)
+
     assert Economy.balance(user.discord_id) == before - 100
     assert Betting.get_user_bet(match.id, user.discord_id).amount == 100
   end

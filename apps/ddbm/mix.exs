@@ -41,7 +41,10 @@ defmodule Ddbm.MixProject do
       {:ecto_sql, "~> 3.13"},
       {:ecto_sqlite3, ">= 0.0.0"},
       {:jason, "~> 1.2"},
-      {:oban, "~> 2.18"}
+      {:oban, "~> 2.18"},
+      {:req, "~> 0.5"},
+      # Req.Test stubs run requests through a Plug in the test env.
+      {:plug, "~> 1.16", only: :test}
     ]
   end
 
