@@ -2,3 +2,38 @@
 elixir = "latest"
 erlang = "latest"
 node = "24"
+
+# Standard cross-repo task vocabulary: setup / dev / test / check / build / publish.
+# Same verbs in every repo; recipes delegate to the native toolchain.
+
+[tasks.setup]
+description = "Install deps, create+migrate+seed DB, build assets"
+run = "mix setup"
+
+[tasks.dev]
+description = "Run the Phoenix dev server (also starts the Discord bot if DISCORD_TOKEN set)"
+run = "mix phx.server"
+
+[tasks.test]
+description = "Run the test suite"
+run = "mix test"
+
+[tasks.check]
+description = "Pre-commit gate: compile --warnings-as-errors, format, test"
+run = "mix precommit"
+
+[tasks.build]
+description = "Build the container image with Nix and load+tag it into Podman"
+run = """
+nix build .#dockerImage -o /tmp/ddbm-image
+podman load < /tmp/ddbm-image
+podman tag localhost/ddbm:latest forgejo.internal.smnth.net/smnth/ddbm:latest
+"""
+
+[tasks.publish]
+description = "Build, then push :latest to the Forgejo registry"
+depends = ["build"]
+run = """
+podman login forgejo.internal.smnth.net
+podman push forgejo.internal.smnth.net/smnth/ddbm:latest
+"""

@@ -145,9 +145,12 @@
               pkgs.cacert
             ];
             fakeRootCommands = ''
-              mkdir -p /bin /tmp /tmp/ddbm /data
+              mkdir -p /bin /tmp /tmp/ddbm /data /etc/ssl/certs
               ln -sf ${pkgs.bash}/bin/bash /bin/sh
               ln -sf ${pkgs.bash}/bin/bash /bin/bash
+              # Erlang/OTP's OS CA loader checks the Debian-style filename,
+              # while Nix's cacert package exposes ca-bundle.crt.
+              ln -sf ${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt /etc/ssl/certs/ca-certificates.crt
               chmod 1777 /tmp
             '';
             enableFakechroot = true;
@@ -162,13 +165,5 @@
             };
           };
       }
-    ) // {
-      nixosModules.default = { config, lib, pkgs, ... }: {
-        imports = [ ./nixos-module.nix ];
-
-        config = lib.mkIf config.services.ddbm.enable {
-          services.ddbm.package = lib.mkDefault self.packages.${pkgs.system}.default;
-        };
-      };
-    };
+    );
 }

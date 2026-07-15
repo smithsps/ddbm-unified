@@ -11,4 +11,6 @@ mix phx.server
 
 ## Deploy
 
-See [DEPLOY.md](DEPLOY.md)
+Prod runs as a podman container on the `tinyminiserver` homelab host. See the
+**Deploy** section in [CLAUDE.md](CLAUDE.md): `mise run publish` to build +
+push the image, then `bash scripts/deploy.sh tinyminiserver switch` from `~/homelab`.

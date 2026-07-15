@@ -27,9 +27,9 @@ New context modules and schemas go in `ddbm`; both other apps depend on it and m
 
 ## Setup and environment
 
-Secrets load from `.env` at the repo root via **dotenvy** in `config/runtime.exs` (dev/test only; prod releases use real env vars). Gotcha: dotenvy crashes on any line without `=` — a malformed `.env` prevents the app from booting at all.
+Secrets load from `.env` at the repo root via **dotenvy** in `config/runtime.exs` (dev/test only). In prod the container reads real env vars, injected from sops-encrypted secrets in `~/homelab` (see Deploy below). Gotcha: dotenvy crashes on any line without `=` — a malformed `.env` prevents the app from booting at all.
 
-Required variables: `DISCORD_TOKEN`, `DISCORD_APP_ID`, `DISCORD_GUILD_ID`, `DISCORD_BOT_CHANNEL`, `DISCORD_OAUTH_CLIENT_ID`, `DISCORD_OAUTH_CLIENT_SECRET`, `SECRET_KEY_BASE`, `ADMIN_DISCORD_IDS`; prod also needs `DATABASE_PATH`.
+Required variables: `DISCORD_TOKEN`, `DISCORD_APP_ID`, `DISCORD_GUILD_ID`, `DISCORD_BOT_CHANNEL`, `DISCORD_OAUTH_CLIENT_ID`, `DISCORD_OAUTH_CLIENT_SECRET`, `SECRET_KEY_BASE`, `ADMIN_DISCORD_IDS`; prod also needs `DATABASE_PATH`. Betting adds `DISCORD_BETTING_CHANNEL`, `LOLSTATS_API_URL`, and (optional) `RIOT_BETTING_QUEUES`.
 
 The bot connects to the real guild whenever `DISCORD_TOKEN` is set (`config :ddbm_discord, start_bot` in `runtime.exs`) — including from `mix phx.server` in dev. Be deliberate about anything that sends messages to the guild.
 
@@ -52,7 +52,31 @@ mix assets.build          # dev CSS/JS
 MIX_ENV=prod mix release  # self-contained release + tarball in _build/prod/
 ```
 
-Prod migrations: `bin/ddbm eval "Ddbm.Release.migrate()"`.
+The standard cross-repo verbs are wrapped as **mise** tasks (`mise tasks` to list):
+`mise run setup` / `dev` / `test` / `check` (= `mix precommit`) / `build` / `publish`.
+`build`/`publish` wrap the Nix image build + Podman push. Use `mix` directly for
+anything finer-grained (`mix test --failed`, `mix ecto.reset`, …).
+
+## Deploy
+
+Prod runs as a **podman container on the `tinyminiserver` homelab host**, defined in
+`~/homelab/machines/tinyminiserver/stacks/apps.nix` (image
+`forgejo.internal.smnth.net/smnth/ddbm:latest`, data volume `/home/smnth/stacks/ddbm/data:/data`).
+Two repos, two steps:
+
+1. **Build + push the image** (from `~/ddbm-unified`): `mise run publish`
+   — `nix build .#dockerImage`, then `podman load`/`tag`/`push` to the Forgejo registry.
+2. **Activate the host** (from `~/homelab`): `bash scripts/deploy.sh tinyminiserver switch`
+   — `nixos-rebuild switch` on the target, which pulls the new `:latest` image.
+
+Prod secrets are **sops-encrypted in `~/homelab`**: declared in
+`machines/tinyminiserver/configuration.nix` (the `sops.secrets` list, `ddbm/...` keys)
+and wired into the container via `.fromFile` in `apps.nix`. Adding a new prod env var
+means adding the key in **both** places and encrypting a value into
+`secrets/tinyminiserver.yaml` — the host build fails if `apps.nix` references an
+undeclared secret.
+
+Migrations run inside the container: `podman exec ddbm bin/ddbm eval "Ddbm.Release.migrate()"`.
 
 ## Elixir conventions
 
