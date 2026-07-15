@@ -12,6 +12,9 @@ defmodule DdbmDiscord.DiscordApi.NostrumApi do
     do: Api.Interaction.create_response(interaction, response)
 
   @impl true
+  def delete_interaction_response(interaction), do: Api.Interaction.delete_response(interaction)
+
+  @impl true
   def create_message(channel_id, options), do: Api.Message.create(channel_id, options)
 
   @impl true
@@ -24,6 +27,9 @@ defmodule DdbmDiscord.DiscordApi.NostrumApi do
 
   @impl true
   def guild_member(guild_id, user_id), do: Api.Guild.member(guild_id, user_id)
+
+  @impl true
+  def guild_roles(guild_id), do: Api.Guild.roles(guild_id)
 
   @impl true
   def add_member_role(guild_id, user_id, role_id),

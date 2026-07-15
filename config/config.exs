@@ -17,6 +17,8 @@ config :ddbm,
 # draft, quickplay). Overridable via RIOT_BETTING_QUEUES in runtime.exs.
 config :ddbm, :riot_betting_queues, [420, 440, 400, 490]
 
+config :ddbm, :role_menu_role_provider, DdbmDiscord.GuildRoleProvider
+
 config :ddbm, Oban,
   repo: Ddbm.Repo,
   engine: Oban.Engines.Lite,

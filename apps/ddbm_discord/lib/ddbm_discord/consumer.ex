@@ -7,7 +7,7 @@ defmodule DdbmDiscord.Consumer do
   require Logger
 
   alias DdbmDiscord.Commands.{Give, Token, TokenAdmin, Register, Unregister, Balance, Daily, Bet}
-  alias DdbmDiscord.BetInteractions
+  alias DdbmDiscord.{BetInteractions, RoleMenuInteractions}
   alias Ddbm.Discord
 
   @impl true
@@ -61,9 +61,16 @@ defmodule DdbmDiscord.Consumer do
   # `data.name`, while message components (3) and modal submits (5) carry
   # `data.custom_id` and would otherwise mis-route through the command fallback.
   defp handle_interaction(%{type: 2} = interaction), do: handle_command(interaction)
-  defp handle_interaction(%{type: 3} = interaction), do: BetInteractions.handle_button(interaction)
+  defp handle_interaction(%{type: 3} = interaction), do: handle_button(interaction)
   defp handle_interaction(%{type: 5} = interaction), do: BetInteractions.handle_modal(interaction)
   defp handle_interaction(_interaction), do: :noop
+
+  # Component buttons are routed by their custom_id prefix: role-menu buttons
+  # ("rr:") go to RoleMenuInteractions, everything else to betting.
+  defp handle_button(%{data: %{custom_id: "rr:" <> _}} = interaction),
+    do: RoleMenuInteractions.handle_button(interaction)
+
+  defp handle_button(interaction), do: BetInteractions.handle_button(interaction)
 
   defp handle_command(%{data: %{name: "give"}} = interaction) do
     Give.execute(interaction)

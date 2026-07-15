@@ -35,6 +35,7 @@ config :ddbm, Oban,
 
 # Disable Discord bot in test
 config :ddbm_discord, start_bot: false
+config :ddbm, :role_menu_role_provider, Ddbm.RoleMenus.NoopRoleProvider
 
 # Route lolstats API calls through Req.Test stubs (no real HTTP in tests).
 config :ddbm, Ddbm.Lolstats.Client, req_options: [plug: {Req.Test, Ddbm.Lolstats.Client}]

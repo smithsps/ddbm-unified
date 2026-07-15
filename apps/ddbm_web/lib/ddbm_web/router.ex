@@ -53,6 +53,7 @@ defmodule DdbmWeb.Router do
       live "/betting", BettingLive, :index
       live "/admin", AdminLive, :index
       live "/admin/riot-links", AdminRiotLinksLive, :index
+      live "/admin/role-menus", AdminRoleMenusLive, :index
     end
   end
 

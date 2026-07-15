@@ -13,6 +13,9 @@ defmodule DdbmDiscord.DiscordApi do
   @callback create_interaction_response(interaction :: struct() | map(), response :: map()) ::
               {:ok} | {:ok, term()} | {:error, term()}
 
+  @callback delete_interaction_response(interaction :: struct() | map()) ::
+              {:ok} | {:error, term()}
+
   @callback create_message(channel_id :: snowflake(), options :: keyword()) ::
               {:ok, struct()} | {:error, term()}
 
@@ -31,6 +34,9 @@ defmodule DdbmDiscord.DiscordApi do
   @callback guild_member(guild_id :: snowflake(), user_id :: snowflake()) ::
               {:ok, struct()} | {:error, term()}
 
+  @callback guild_roles(guild_id :: snowflake()) ::
+              {:ok, [struct()]} | {:error, term()}
+
   @callback add_member_role(
               guild_id :: snowflake(),
               user_id :: snowflake(),
@@ -46,6 +52,9 @@ defmodule DdbmDiscord.DiscordApi do
   def create_interaction_response(interaction, response),
     do: impl().create_interaction_response(interaction, response)
 
+  def delete_interaction_response(interaction),
+    do: impl().delete_interaction_response(interaction)
+
   def create_message(channel_id, options), do: impl().create_message(channel_id, options)
 
   def edit_message(channel_id, message_id, options),
@@ -55,6 +64,8 @@ defmodule DdbmDiscord.DiscordApi do
     do: impl().bulk_overwrite_guild_commands(app_id, guild_id, commands)
 
   def guild_member(guild_id, user_id), do: impl().guild_member(guild_id, user_id)
+
+  def guild_roles(guild_id), do: impl().guild_roles(guild_id)
 
   def add_member_role(guild_id, user_id, role_id),
     do: impl().add_member_role(guild_id, user_id, role_id)

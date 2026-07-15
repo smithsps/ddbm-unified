@@ -10,9 +10,11 @@ defmodule DdbmDiscord.Application do
         IO.puts("\n==> Starting Discord bot...")
 
         [
+          DdbmDiscord.RolePanelTracker,
           DdbmDiscord.Consumer,
           DdbmDiscord.CommandSyncer,
-          DdbmDiscord.MatchBoard
+          DdbmDiscord.MatchBoard,
+          DdbmDiscord.RoleMenuBoard
         ]
       else
         []
