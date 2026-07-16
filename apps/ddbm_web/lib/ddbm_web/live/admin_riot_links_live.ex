@@ -133,15 +133,13 @@ defmodule DdbmWeb.AdminRiotLinksLive do
   def render(assigns) do
     ~H"""
     <Layouts.app flash={@flash} current_user={@current_user}>
-      <div class="max-w-6xl mx-auto px-4 py-8">
-        <div class="flex items-start justify-between mb-8">
-          <div>
-            <h1 class="text-3xl font-bold">🎮 Riot Links</h1>
-            <p class="text-base-content/60">Verified Riot IDs used for League market settlement</p>
-          </div>
-          <.link navigate={~p"/admin"} class="btn btn-ghost">← Admin panel</.link>
-        </div>
-
+      <.admin_shell
+        active={:riot_links}
+        title="Riot Links"
+        subtitle="Verified Riot IDs used for League market settlement"
+        icon="🎮"
+        max_width="max-w-6xl"
+      >
         <div :if={!@integration_available} id="riot-unavailable" class="alert alert-warning mb-6">
           Riot integration is unavailable. Configure RIOT_API_KEY to verify accounts or use auto-resolution.
         </div>
@@ -165,35 +163,19 @@ defmodule DdbmWeb.AdminRiotLinksLive do
 
         <div class="p-6 rounded-xl bg-base-100 shadow-sm mb-8">
           <h2 class="text-xl font-bold mb-4">Add a verified Riot account</h2>
-          <form phx-change="search_users" id="riot-member-search-form" class="relative mb-4">
-            <input
-              name="query"
-              value={@search_query}
-              placeholder="Search Discord member"
-              class="input input-bordered w-full"
-              autocomplete="off"
-            />
-            <div
-              :if={@showing_results && @search_results != []}
-              class="absolute z-10 bg-base-100 shadow w-full"
-            >
-              <button
-                :for={member <- @search_results}
-                type="button"
-                phx-click="select_user"
-                phx-value-member_id={member.discord_id}
-                id={"select-riot-member-#{member.discord_id}"}
-                class="block w-full text-left p-3 hover:bg-base-200"
-              >
-                {member.display_name || member.username}
-              </button>
-            </div>
-          </form>
-
-          <div :if={@selected_user} id="selected-riot-member" class="mb-4 flex justify-between">
-            <span>{@selected_user.display_name || @selected_user.username}</span>
-            <button phx-click="clear_user" class="btn btn-ghost btn-xs">Clear</button>
-          </div>
+          <.member_picker
+            id="riot-member"
+            query={@search_query}
+            results={@search_results}
+            selected={@selected_user}
+            search_event="search_users"
+            select_event="select_user"
+            clear_event="clear_user"
+            placeholder="Search Discord member"
+            show_results={@showing_results}
+            result_id={&"select-riot-member-#{&1.discord_id}"}
+            class="mb-4"
+          />
 
           <.form
             for={@form}
@@ -337,7 +319,7 @@ defmodule DdbmWeb.AdminRiotLinksLive do
             </div>
           </div>
         </div>
-      </div>
+      </.admin_shell>
     </Layouts.app>
     """
   end
@@ -369,8 +351,7 @@ defmodule DdbmWeb.AdminRiotLinksLive do
   defp error_text(:not_found), do: "Riot could not find that account."
 
   defp error_text(%Ecto.Changeset{} = changeset),
-    do:
-      Enum.map_join(changeset.errors, ", ", fn {field, {message, _}} -> "#{field} #{message}" end)
+    do: DdbmWeb.ChangesetErrors.to_sentence(changeset)
 
   defp error_text(reason), do: inspect(reason)
 

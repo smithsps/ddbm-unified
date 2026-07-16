@@ -7,7 +7,7 @@ defmodule DdbmDiscord.Consumer do
   require Logger
 
   alias DdbmDiscord.Commands.{Give, Token, Register, Unregister, Balance, Daily, Bet}
-  alias DdbmDiscord.{BetInteractions, RoleMenuInteractions}
+  alias DdbmDiscord.{BetInteractions, MemberSync, RoleMenuInteractions}
   alias Ddbm.Discord
 
   @impl true
@@ -106,61 +106,14 @@ defmodule DdbmDiscord.Consumer do
 
   defp cache_interaction_user(interaction) do
     if interaction.user && interaction.guild_id do
-      user = interaction.user
-      member = interaction.member
-
-      attrs = %{
-        discord_id: to_string(user.id),
-        username: user.username,
-        discriminator: user.discriminator,
-        display_name: (member && member.nick) || user.global_name,
-        avatar: user.avatar,
-        guild_id: to_string(interaction.guild_id)
-      }
-
-      Discord.upsert_member(attrs)
+      MemberSync.upsert(interaction.user, interaction.guild_id, interaction.member)
     end
   end
 
   defp cache_member_update(guild_id, member) do
-    # Member struct only has user_id, need to get full user from cache or API
-    alias Nostrum.Cache.UserCache
-
-    case UserCache.get(member.user_id) do
-      {:ok, user} ->
-        attrs = %{
-          discord_id: to_string(user.id),
-          username: user.username,
-          discriminator: user.discriminator,
-          display_name: member.nick || user.global_name,
-          avatar: user.avatar,
-          guild_id: to_string(guild_id)
-        }
-
-        Discord.upsert_member(attrs)
-
-      {:error, _} ->
-        # User not in cache, fetch from API
-        case DdbmDiscord.DiscordApi.guild_member(guild_id, member.user_id) do
-          {:ok, full_member} ->
-            user = full_member.user
-
-            attrs = %{
-              discord_id: to_string(user.id),
-              username: user.username,
-              discriminator: user.discriminator,
-              display_name: full_member.nick || user.global_name,
-              avatar: user.avatar,
-              guild_id: to_string(guild_id)
-            }
-
-            Discord.upsert_member(attrs)
-
-          {:error, _} ->
-            # Failed to fetch, skip this update
-            :ok
-        end
-    end
+    # Member update payloads do not include the full user, so resolve it from
+    # Nostrum's cache or the REST API before updating the local cache.
+    MemberSync.fetch_and_upsert(guild_id, member.user_id, member)
   end
 
   # Stream tracking is split between two gateway signals that must not clobber

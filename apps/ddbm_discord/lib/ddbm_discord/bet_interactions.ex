@@ -13,7 +13,6 @@ defmodule DdbmDiscord.BetInteractions do
   alias DdbmDiscord.Commands.Bet
   alias DdbmDiscord.MatchEmbed
   alias DdbmDiscord.Helpers.Interaction, as: Helper
-  alias DdbmDiscord.DiscordApi
 
   ## Buttons (interaction type 3)
 
@@ -25,10 +24,7 @@ defmodule DdbmDiscord.BetInteractions do
         Economy.ensure_starting_grant(user_id)
         balance = Economy.balance(user_id)
 
-        DiscordApi.create_interaction_response(
-          interaction,
-          MatchEmbed.amount_modal(match_id, side, balance)
-        )
+        Helper.respond(interaction, MatchEmbed.amount_modal(match_id, side, balance))
 
       _ ->
         Helper.reply_ephemeral(interaction, "Unknown button.")

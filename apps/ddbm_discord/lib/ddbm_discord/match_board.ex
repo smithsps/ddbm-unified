@@ -20,8 +20,7 @@ defmodule DdbmDiscord.MatchBoard do
   require Logger
 
   alias Ddbm.Betting
-  alias DdbmDiscord.DiscordApi
-  alias DdbmDiscord.MatchEmbed
+  alias DdbmDiscord.{DiscordApi, MatchEmbed, MessageUpsert}
 
   def start_link(opts) do
     GenServer.start_link(__MODULE__, opts, name: __MODULE__)
@@ -84,27 +83,22 @@ defmodule DdbmDiscord.MatchBoard do
     embed = MatchEmbed.embed(match)
     components = MatchEmbed.components(match)
 
-    case match.discord_message_id do
-      nil ->
-        case DiscordApi.create_message(channel_id, embeds: [embed], components: components) do
-          {:ok, message} ->
-            Betting.set_discord_message(match, %{discord_message_id: to_string(message.id)})
+    case MessageUpsert.upsert(channel_id, match.discord_message_id,
+           embeds: [embed],
+           components: components
+         ) do
+      {:created, message} ->
+        Betting.set_discord_message(match, %{discord_message_id: to_string(message.id)})
 
-          {:error, error} ->
-            Logger.error("MatchBoard: failed to post embed for match #{match.id}: #{inspect(error)}")
-        end
+      {:updated, _message} ->
+        :ok
 
-      message_id ->
-        case DiscordApi.edit_message(channel_id, String.to_integer(message_id),
-               embeds: [embed],
-               components: components
-             ) do
-          {:ok, _} ->
-            :ok
+      {:error, error} ->
+        action = if match.discord_message_id, do: "edit", else: "post"
 
-          {:error, error} ->
-            Logger.error("MatchBoard: failed to edit embed for match #{match.id}: #{inspect(error)}")
-        end
+        Logger.error(
+          "MatchBoard: failed to #{action} embed for match #{match.id}: #{inspect(error)}"
+        )
     end
   end
 

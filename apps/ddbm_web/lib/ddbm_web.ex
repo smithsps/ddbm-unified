@@ -86,6 +86,7 @@ defmodule DdbmWeb do
       import Phoenix.HTML
       # Core UI components
       import DdbmWeb.CoreComponents
+      import DdbmWeb.AdminComponents
 
       # Common modules used in templates
       alias Phoenix.LiveView.JS

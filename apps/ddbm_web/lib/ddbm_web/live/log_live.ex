@@ -246,55 +246,20 @@ defmodule DdbmWeb.LogLive do
               <span class="text-sm text-base-content/60">Shows sent and received transactions</span>
             </div>
 
-            <div :if={is_nil(@selected_filter_member)} class="relative">
-              <input
-                id="log-member-search"
-                type="search"
-                name="query"
-                value={@member_search_query}
-                placeholder="Search Discord members"
-                class="input input-bordered w-full"
-                phx-keyup="search_log_members"
-                phx-debounce="200"
-              />
-              <div
-                :if={@member_search_count > 0}
-                id="log-member-results"
-                phx-update="stream"
-                class="menu bg-base-200 rounded-box mt-2 w-full"
-              >
-                <button
-                  :for={{dom_id, member} <- @streams.member_search_results}
-                  id={dom_id}
-                  type="button"
-                  phx-click="select_log_member"
-                  phx-value-member_id={member.discord_id}
-                  class="flex items-center gap-3 p-3 text-left hover:bg-base-300 rounded-lg"
-                >
-                  <img src={member.avatar_url} class="size-9 rounded-full" />
-                  <span>{member.display_name || member.username}</span>
-                </button>
-              </div>
-            </div>
-
-            <div
-              :if={@selected_filter_member}
-              id="selected-log-member"
-              class="flex items-center gap-3"
-            >
-              <img src={@selected_filter_member.avatar_url} class="size-10 rounded-full" />
-              <span class="font-medium flex-1">
-                {@selected_filter_member.display_name || @selected_filter_member.username}
-              </span>
-              <button
-                id="clear-log-member"
-                type="button"
-                phx-click="clear_log_member"
-                class="btn btn-ghost btn-sm"
-              >
-                Clear filter
-              </button>
-            </div>
+            <.member_picker
+              id="log-member"
+              query={@member_search_query}
+              results={@streams.member_search_results}
+              selected={@selected_filter_member}
+              search_event="search_log_members"
+              select_event="select_log_member"
+              clear_event="clear_log_member"
+              search_trigger={:keyup}
+              clear_label="Clear filter"
+              clear_id="clear-log-member"
+              show_results={@member_search_count > 0}
+              stream_results
+            />
           </div>
         </div>
 

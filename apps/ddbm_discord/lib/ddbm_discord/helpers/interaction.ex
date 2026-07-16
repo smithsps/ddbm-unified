@@ -7,11 +7,16 @@ defmodule DdbmDiscord.Helpers.Interaction do
 
   @ephemeral_flag 64
 
+  @doc "Sends an already constructed interaction response."
+  def respond(interaction, response) do
+    DiscordApi.create_interaction_response(interaction, response)
+  end
+
   @doc """
   Replies to an interaction with an ephemeral message.
   """
   def reply_ephemeral(interaction, content) do
-    DiscordApi.create_interaction_response(interaction, %{
+    respond(interaction, %{
       type: 4,
       data: %{
         content: content,
@@ -24,7 +29,7 @@ defmodule DdbmDiscord.Helpers.Interaction do
   Replies to an interaction with an ephemeral embed.
   """
   def reply_ephemeral_embed(interaction, embed) do
-    DiscordApi.create_interaction_response(interaction, %{
+    respond(interaction, %{
       type: 4,
       data: %{
         embeds: [embed],
@@ -37,12 +42,25 @@ defmodule DdbmDiscord.Helpers.Interaction do
   Replies to an interaction with a public message.
   """
   def reply_public(interaction, content) do
-    DiscordApi.create_interaction_response(interaction, %{
+    respond(interaction, %{
       type: 4,
       data: %{
         content: content
       }
     })
+  end
+
+  @doc "Replies ephemerally with content and interactive components."
+  def reply_ephemeral_components(interaction, content, components) do
+    respond(interaction, %{
+      type: 4,
+      data: %{content: content, components: components, flags: @ephemeral_flag}
+    })
+  end
+
+  @doc "Updates the message that originated a component interaction."
+  def update_message(interaction, data) when is_map(data) do
+    respond(interaction, %{type: 7, data: data})
   end
 
   @doc """

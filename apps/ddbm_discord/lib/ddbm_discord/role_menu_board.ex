@@ -16,8 +16,7 @@ defmodule DdbmDiscord.RoleMenuBoard do
   require Logger
 
   alias Ddbm.RoleMenus
-  alias DdbmDiscord.DiscordApi
-  alias DdbmDiscord.RoleMenuView
+  alias DdbmDiscord.{MessageUpsert, RoleMenuView}
 
   def start_link(opts) do
     GenServer.start_link(__MODULE__, opts, name: __MODULE__)
@@ -54,31 +53,20 @@ defmodule DdbmDiscord.RoleMenuBoard do
   defp upsert_message(menu) do
     embed = RoleMenuView.embed(menu)
     components = RoleMenuView.components(menu)
-    # Discord ids are stored as strings, but Nostrum's REST API expects integer
-    # snowflakes for the channel (and message) id.
-    channel_id = String.to_integer(menu.channel_id)
 
-    case menu.discord_message_id do
-      nil ->
-        case DiscordApi.create_message(channel_id, embeds: [embed], components: components) do
-          {:ok, message} ->
-            RoleMenus.set_message_id(menu, to_string(message.id))
+    case MessageUpsert.upsert(menu.channel_id, menu.discord_message_id,
+           embeds: [embed],
+           components: components
+         ) do
+      {:created, message} ->
+        RoleMenus.set_message_id(menu, to_string(message.id))
 
-          {:error, error} ->
-            Logger.error("RoleMenuBoard: failed to post menu #{menu.id}: #{inspect(error)}")
-        end
+      {:updated, _message} ->
+        :ok
 
-      message_id ->
-        case DiscordApi.edit_message(channel_id, String.to_integer(message_id),
-               embeds: [embed],
-               components: components
-             ) do
-          {:ok, _} ->
-            :ok
-
-          {:error, error} ->
-            Logger.error("RoleMenuBoard: failed to edit menu #{menu.id}: #{inspect(error)}")
-        end
+      {:error, error} ->
+        action = if menu.discord_message_id, do: "edit", else: "post"
+        Logger.error("RoleMenuBoard: failed to #{action} menu #{menu.id}: #{inspect(error)}")
     end
   end
 end

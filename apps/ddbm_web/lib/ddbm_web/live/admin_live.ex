@@ -52,145 +52,90 @@ defmodule DdbmWeb.AdminLive do
   def render(assigns) do
     ~H"""
     <Layouts.app flash={@flash} current_user={@current_user}>
-      <div class="flex h-[calc(100vh-4rem)]">
-        <%!-- Sidebar --%>
-        <aside class="w-64 bg-base-100 shadow-lg flex-shrink-0 hidden md:flex flex-col">
-          <div class="p-6 border-b border-base-300">
-            <h1 class="text-2xl font-bold text-base-content flex items-center gap-2">
-              <span class="text-3xl">⚙️</span> Admin Panel
-            </h1>
-            <p class="text-sm text-base-content/60 mt-1">Server Management</p>
-          </div>
+      <.admin_shell
+        active={:streaming}
+        title="Streaming Dashboard"
+        subtitle="Monitor and analyze streaming activity"
+        icon="📺"
+      >
+        <:actions>
+          <button
+            phx-click="refresh"
+            class="px-4 py-2.5 rounded-lg bg-primary text-primary-content hover:bg-primary/90 transition-all shadow-sm font-medium flex items-center gap-2"
+          >
+            <span class="text-lg">🔄</span>
+            <span class="hidden sm:inline">Refresh</span>
+          </button>
+        </:actions>
 
-          <nav class="flex-1 p-4 space-y-2">
-            <div class="w-full text-left px-4 py-3 rounded-lg font-medium bg-primary text-primary-content shadow-md flex items-center gap-3">
-              <span class="text-xl">📺</span>
-              <span>Streaming</span>
-            </div>
-            <.link
-              navigate={~p"/admin/economy"}
-              id="economy-nav"
-              class="w-full text-left px-4 py-3 rounded-lg font-medium text-base-content hover:bg-base-200 transition-colors flex items-center gap-3"
+        <%!-- View Mode Tabs --%>
+        <div class="mb-6">
+          <div class="flex gap-2 border-b border-base-300">
+            <button
+              phx-click="toggle_view_mode"
+              phx-value-mode="active_streams"
+              class={[
+                "px-4 py-3 font-medium transition-all border-b-2 flex items-center gap-2",
+                @view_mode == :active_streams &&
+                  "border-primary text-primary",
+                @view_mode != :active_streams &&
+                  "border-transparent text-base-content/60 hover:text-base-content hover:border-base-300"
+              ]}
             >
-              <span class="text-xl">🪙</span>
-              <span>Coin Economy</span>
-            </.link>
-            <.link
-              navigate={~p"/admin/riot-links"}
-              id="riot-links-nav"
-              class="w-full text-left px-4 py-3 rounded-lg font-medium text-base-content hover:bg-base-200 transition-colors flex items-center gap-3"
-            >
-              <span class="text-xl">🎮</span>
-              <span>Riot Links</span>
-            </.link>
-            <.link
-              navigate={~p"/admin/role-menus"}
-              id="role-menus-nav"
-              class="w-full text-left px-4 py-3 rounded-lg font-medium text-base-content hover:bg-base-200 transition-colors flex items-center gap-3"
-            >
-              <span class="text-xl">🎭</span>
-              <span>Role Menus</span>
-            </.link>
-            <%!-- Future admin tools will go here --%>
-          </nav>
-
-          <div class="p-4 border-t border-base-300">
-            <div class="text-xs text-base-content/50 text-center mb-2">
-              More tools coming soon
-            </div>
-          </div>
-        </aside>
-
-        <%!-- Main Content --%>
-        <main class="flex-1 overflow-y-auto bg-base-200">
-          <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
-            <%!-- Page Header --%>
-            <div class="flex items-center justify-between mb-8">
-              <div>
-                <h1 class="text-3xl font-bold text-base-content flex items-center gap-2">
-                  <span class="text-4xl">📺</span> Streaming Dashboard
-                </h1>
-                <p class="text-base-content/60 mt-1">Monitor and analyze streaming activity</p>
-              </div>
-              <button
-                phx-click="refresh"
-                class="px-4 py-2.5 rounded-lg bg-primary text-primary-content hover:bg-primary/90 transition-all shadow-sm font-medium flex items-center gap-2"
+              <span class="text-lg">🔴</span>
+              <span>Active Streams</span>
+              <span
+                :if={@active_count > 0}
+                class="px-2 py-0.5 rounded-full text-xs font-bold bg-primary text-primary-content"
               >
-                <span class="text-lg">🔄</span>
-                <span class="hidden sm:inline">Refresh</span>
-              </button>
-            </div>
-
-            <%!-- View Mode Tabs --%>
-            <div class="mb-6">
-              <div class="flex gap-2 border-b border-base-300">
-                <button
-                  phx-click="toggle_view_mode"
-                  phx-value-mode="active_streams"
-                  class={[
-                    "px-4 py-3 font-medium transition-all border-b-2 flex items-center gap-2",
-                    @view_mode == :active_streams &&
-                      "border-primary text-primary",
-                    @view_mode != :active_streams &&
-                      "border-transparent text-base-content/60 hover:text-base-content hover:border-base-300"
-                  ]}
-                >
-                  <span class="text-lg">🔴</span>
-                  <span>Active Streams</span>
-                  <span
-                    :if={@active_count > 0}
-                    class="px-2 py-0.5 rounded-full text-xs font-bold bg-primary text-primary-content"
-                  >
-                    {@active_count}
-                  </span>
-                </button>
-                <button
-                  phx-click="toggle_view_mode"
-                  phx-value-mode="stream_history"
-                  class={[
-                    "px-4 py-3 font-medium transition-all border-b-2 flex items-center gap-2",
-                    @view_mode == :stream_history &&
-                      "border-primary text-primary",
-                    @view_mode != :stream_history &&
-                      "border-transparent text-base-content/60 hover:text-base-content hover:border-base-300"
-                  ]}
-                >
-                  <span class="text-lg">📜</span>
-                  <span>History</span>
-                </button>
-                <button
-                  phx-click="toggle_view_mode"
-                  phx-value-mode="statistics"
-                  class={[
-                    "px-4 py-3 font-medium transition-all border-b-2 flex items-center gap-2",
-                    @view_mode == :statistics &&
-                      "border-primary text-primary",
-                    @view_mode != :statistics &&
-                      "border-transparent text-base-content/60 hover:text-base-content hover:border-base-300"
-                  ]}
-                >
-                  <span class="text-lg">📊</span>
-                  <span>Statistics</span>
-                </button>
-              </div>
-            </div>
-
-            <%!-- Content --%>
-            <%= case @view_mode do %>
-              <% :active_streams -> %>
-                <.active_streams_view streams={@streams} active_count={@active_count} />
-              <% :stream_history -> %>
-                <.stream_history_view
-                  streams={@streams}
-                  history_count={@history_count}
-                  guild_id={@guild_id}
-                />
-              <% :statistics -> %>
-                <.statistics_view stats={@stats} />
-            <% end %>
+                {@active_count}
+              </span>
+            </button>
+            <button
+              phx-click="toggle_view_mode"
+              phx-value-mode="stream_history"
+              class={[
+                "px-4 py-3 font-medium transition-all border-b-2 flex items-center gap-2",
+                @view_mode == :stream_history &&
+                  "border-primary text-primary",
+                @view_mode != :stream_history &&
+                  "border-transparent text-base-content/60 hover:text-base-content hover:border-base-300"
+              ]}
+            >
+              <span class="text-lg">📜</span>
+              <span>History</span>
+            </button>
+            <button
+              phx-click="toggle_view_mode"
+              phx-value-mode="statistics"
+              class={[
+                "px-4 py-3 font-medium transition-all border-b-2 flex items-center gap-2",
+                @view_mode == :statistics &&
+                  "border-primary text-primary",
+                @view_mode != :statistics &&
+                  "border-transparent text-base-content/60 hover:text-base-content hover:border-base-300"
+              ]}
+            >
+              <span class="text-lg">📊</span>
+              <span>Statistics</span>
+            </button>
           </div>
-        </main>
-      </div>
+        </div>
+
+        <%!-- Content --%>
+        <%= case @view_mode do %>
+          <% :active_streams -> %>
+            <.active_streams_view streams={@streams} active_count={@active_count} />
+          <% :stream_history -> %>
+            <.stream_history_view
+              streams={@streams}
+              history_count={@history_count}
+              guild_id={@guild_id}
+            />
+          <% :statistics -> %>
+            <.statistics_view stats={@stats} />
+        <% end %>
+      </.admin_shell>
     </Layouts.app>
     """
   end

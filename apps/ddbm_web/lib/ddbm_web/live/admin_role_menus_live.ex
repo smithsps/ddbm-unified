@@ -45,7 +45,12 @@ defmodule DdbmWeb.AdminRoleMenusLive do
         {:noreply, socket}
 
       {:error, %Ecto.Changeset{} = changeset} ->
-        {:noreply, put_flash(socket, :error, "Could not create menu: #{errors(changeset)}.")}
+        {:noreply,
+         put_flash(
+           socket,
+           :error,
+           "Could not create menu: #{DdbmWeb.ChangesetErrors.to_sentence(changeset)}."
+         )}
     end
   end
 
@@ -87,7 +92,12 @@ defmodule DdbmWeb.AdminRoleMenusLive do
         {:noreply, load_menus(socket)}
 
       {:error, %Ecto.Changeset{} = changeset} ->
-        {:noreply, put_flash(socket, :error, "Could not add role: #{errors(changeset)}.")}
+        {:noreply,
+         put_flash(
+           socket,
+           :error,
+           "Could not add role: #{DdbmWeb.ChangesetErrors.to_sentence(changeset)}."
+         )}
     end
   end
 
@@ -103,19 +113,13 @@ defmodule DdbmWeb.AdminRoleMenusLive do
   def render(assigns) do
     ~H"""
     <Layouts.app flash={@flash} current_user={@current_user}>
-      <div class="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
-        <div class="flex items-center justify-between mb-8">
-          <div>
-            <h1 class="text-3xl font-bold text-base-content flex items-center gap-2">
-              <span class="text-4xl">🎭</span> Role Menus
-            </h1>
-            <p class="text-base-content/60 mt-1">
-              Self-service role menus posted to Discord
-            </p>
-          </div>
-          <.link navigate={~p"/admin"} class="btn btn-ghost">← Admin panel</.link>
-        </div>
-
+      <.admin_shell
+        active={:role_menus}
+        title="Role Menus"
+        subtitle="Self-service role menus posted to Discord"
+        icon="🎭"
+        max_width="max-w-5xl"
+      >
         <%!-- Create menu --%>
         <div class="mb-8 p-6 rounded-xl bg-base-100 shadow-sm">
           <h2 class="text-xl font-bold text-base-content mb-4">Create a menu</h2>
@@ -287,7 +291,7 @@ defmodule DdbmWeb.AdminRoleMenusLive do
             </div>
           <% end %>
         </div>
-      </div>
+      </.admin_shell>
     </Layouts.app>
     """
   end
@@ -310,12 +314,6 @@ defmodule DdbmWeb.AdminRoleMenusLive do
       nil -> ""
       role -> role.name
     end
-  end
-
-  defp errors(changeset) do
-    changeset.errors
-    |> Enum.map(fn {field, {msg, _opts}} -> "#{field} #{msg}" end)
-    |> Enum.join(", ")
   end
 
   defp load_menus(socket) do

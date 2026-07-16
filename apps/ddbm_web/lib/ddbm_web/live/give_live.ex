@@ -209,80 +209,23 @@ defmodule DdbmWeb.GiveLive do
           <div class="card bg-base-200">
             <div class="card-body p-4">
               <h2 class="card-title text-base mb-2">Select Recipient</h2>
-              <div class="relative">
-                <form phx-change="search_users">
-                  <input
-                    type="text"
-                    name="query"
-                    phx-debounce="300"
-                    value={@search_query}
-                    placeholder="Search by username..."
-                    class="input input-bordered w-full"
-                    autocomplete="off"
-                  />
-                </form>
-
-                <%!-- Search Results Dropdown --%>
-                <%= if @showing_results && @search_results != [] do %>
-                  <div class="absolute z-10 w-full mt-1 menu bg-base-100 rounded-box shadow-lg max-h-60 overflow-y-auto p-0">
-                    <li :for={member <- @search_results}>
-                      <button
-                        type="button"
-                        phx-click="select_user"
-                        phx-value-member_id={member.discord_id}
-                        class="flex items-center gap-2 p-2"
-                      >
-                        <div class="avatar">
-                          <div class="w-8 rounded-full">
-                            <img src={member.avatar_url} alt={member.display_name || member.username} />
-                          </div>
-                        </div>
-                        <div class="flex-1 text-left">
-                          <div class="font-medium">{member.display_name || member.username}</div>
-                          <div class="text-xs opacity-60">@{member.username}</div>
-                        </div>
-                      </button>
-                    </li>
-                  </div>
-                <% end %>
-
-                <%!-- No Results Message --%>
-                <%= if @showing_results && @search_results == [] && String.length(@search_query) >= 2 do %>
-                  <div class="absolute z-10 w-full mt-1 bg-base-100 rounded-box shadow-lg p-3 text-center text-sm opacity-60">
-                    No users found matching "{@search_query}"
-                  </div>
-                <% end %>
-              </div>
-
-              <%!-- Selected User Display --%>
-              <%= if @selected_user do %>
-                <div class="alert mt-3 p-3">
-                  <div class="flex items-center gap-2 flex-1">
-                    <div class="avatar placeholder">
-                      <div class="bg-neutral rounded-full w-8">
-                        <img
-                          src={@selected_user.avatar_url}
-                          alt={@selected_user.display_name}
-                          class="w-8 h-8 rounded-full ring-2 ring-primary/30"
-                        />
-                      </div>
-                    </div>
-                    <div>
-                      <div class="font-medium">
-                        {@selected_user.display_name || @selected_user.username}
-                      </div>
-                      <div class="text-xs opacity-60">Ready to receive</div>
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    phx-click="clear_user"
-                    class="btn btn-ghost btn-sm btn-circle"
-                  >
-                    <.icon name="hero-x-mark" class="w-4 h-4" />
-                  </button>
-                </div>
-              <% end %>
+              <.member_picker
+                id="give-member"
+                query={@search_query}
+                results={@search_results}
+                selected={@selected_user}
+                search_event="search_users"
+                select_event="select_user"
+                clear_event="clear_user"
+                placeholder="Search by username..."
+                show_results={@showing_results}
+                show_empty
+                class="mt-2"
+              >
+                <:selected_detail>
+                  <div class="text-xs opacity-60">Ready to receive</div>
+                </:selected_detail>
+              </.member_picker>
             </div>
           </div>
 

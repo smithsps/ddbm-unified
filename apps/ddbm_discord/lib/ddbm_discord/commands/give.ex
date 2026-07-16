@@ -7,10 +7,8 @@ defmodule DdbmDiscord.Commands.Give do
 
   alias Ddbm.Tokens
   alias Ddbm.Tokens.Token
-  alias Ddbm.Discord
+  alias DdbmDiscord.MemberSync
   alias DdbmDiscord.Helpers.Interaction, as: Helper
-  alias Nostrum.Cache.UserCache
-  alias DdbmDiscord.DiscordApi
 
   def execute(interaction) do
     sender_id = to_string(interaction.member.user_id)
@@ -84,67 +82,17 @@ defmodule DdbmDiscord.Commands.Give do
 
       {:error, changeset} ->
         Logger.error("Failed to create transaction: #{inspect(changeset)}")
-        Helper.reply_ephemeral(interaction, "There was an unexpected error and your token was not given.")
+
+        Helper.reply_ephemeral(
+          interaction,
+          "There was an unexpected error and your token was not given."
+        )
     end
   end
 
   defp cache_target_user(interaction, target_user_id) do
     if interaction.guild_id do
-      user_id = String.to_integer(target_user_id)
-
-      # Try UserCache first (fast path)
-      case UserCache.get(user_id) do
-        {:ok, user} ->
-          # Got user from cache, now fetch guild member for nickname
-          case DiscordApi.guild_member(interaction.guild_id, user_id) do
-            {:ok, member} ->
-              attrs = %{
-                discord_id: to_string(user.id),
-                username: user.username,
-                discriminator: user.discriminator,
-                display_name: member.nick || user.global_name,
-                avatar: user.avatar,
-                guild_id: to_string(interaction.guild_id)
-              }
-
-              Discord.upsert_member(attrs)
-
-            {:error, _} ->
-              # Could not fetch member, use user data without nickname
-              attrs = %{
-                discord_id: to_string(user.id),
-                username: user.username,
-                discriminator: user.discriminator,
-                display_name: user.global_name,
-                avatar: user.avatar,
-                guild_id: to_string(interaction.guild_id)
-              }
-
-              Discord.upsert_member(attrs)
-          end
-
-        {:error, _} ->
-          # User not in cache, fetch full member from API
-          case DiscordApi.guild_member(interaction.guild_id, user_id) do
-            {:ok, member} ->
-              user = member.user
-
-              attrs = %{
-                discord_id: to_string(user.id),
-                username: user.username,
-                discriminator: user.discriminator,
-                display_name: member.nick || user.global_name,
-                avatar: user.avatar,
-                guild_id: to_string(interaction.guild_id)
-              }
-
-              Discord.upsert_member(attrs)
-
-            {:error, _} ->
-              # Silently fail - member cache is not critical
-              :ok
-          end
-      end
+      MemberSync.fetch_and_upsert(interaction.guild_id, String.to_integer(target_user_id))
     end
   end
 end

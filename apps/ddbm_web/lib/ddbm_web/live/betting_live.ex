@@ -175,12 +175,7 @@ defmodule DdbmWeb.BettingLive do
     <div id={@id} class="p-5 rounded-xl bg-base-100 shadow-sm">
       <div class="flex items-start justify-between mb-2">
         <h3 class="font-bold text-lg text-base-content">{@match.title}</h3>
-        <span class={[
-          "text-xs px-2 py-1 rounded-full",
-          @match.status_class
-        ]}>
-          {@match.status_label}
-        </span>
+        <.status_badge label={@match.status_label} class={@match.status_class} />
       </div>
       <p class="text-sm text-base-content/60 mb-3">
         <%= if @match.subject_name do %>
@@ -221,9 +216,7 @@ defmodule DdbmWeb.BettingLive do
         <div class="text-xs text-base-content/60">by {@match.creator_name}</div>
       </div>
       <div class="text-right">
-        <span class={["text-sm font-bold px-2 py-1 rounded", @match.status_class]}>
-          {@match.status_label}
-        </span>
+        <.status_badge label={@match.status_label} class={@match.status_class} />
       </div>
     </div>
     """

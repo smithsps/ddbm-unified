@@ -120,10 +120,7 @@ defmodule DdbmWeb.AdminEconomyLive do
         {:noreply, put_flash(socket, :error, "That adjustment would make the balance negative.")}
 
       {:error, %Ecto.Changeset{} = changeset} ->
-        message =
-          Ecto.Changeset.traverse_errors(changeset, fn {msg, _opts} -> msg end)
-          |> Enum.flat_map(fn {field, messages} -> Enum.map(messages, &"#{field} #{&1}") end)
-          |> Enum.join(", ")
+        message = DdbmWeb.ChangesetErrors.to_sentence(changeset)
 
         {:noreply, put_flash(socket, :error, "Could not adjust balance: #{message}.")}
     end
@@ -172,72 +169,38 @@ defmodule DdbmWeb.AdminEconomyLive do
   def render(assigns) do
     ~H"""
     <Layouts.app flash={@flash} current_user={@current_user}>
-      <div class="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
-        <div class="flex items-center justify-between mb-8">
-          <div>
-            <h1 class="text-3xl font-bold">🪙 Coin Economy</h1>
-            <p class="text-base-content/60 mt-1">
-              Adjust member balances with a permanent audit trail
-            </p>
-          </div>
-          <.link navigate={~p"/admin"} class="btn btn-ghost">← Admin panel</.link>
-        </div>
-
+      <.admin_shell
+        active={:economy}
+        title="Coin Economy"
+        subtitle="Adjust member balances with a permanent audit trail"
+        icon="🪙"
+        max_width="max-w-5xl"
+      >
         <section class="card bg-base-100 shadow-sm mb-8">
           <div class="card-body">
             <h2 class="card-title">Adjust a balance</h2>
 
-            <div :if={is_nil(@selected_member)} id="economy-member-picker" class="relative">
-              <label for="economy-member-search" class="label">Member</label>
-              <input
-                id="economy-member-search"
-                type="search"
-                name="query"
-                value={@search_query}
-                placeholder="Search Discord members"
-                class="input input-bordered w-full"
-                phx-keyup="search_members"
-                phx-debounce="200"
-              />
-              <div
-                :if={@search_result_count > 0}
-                id="economy-member-results"
-                phx-update="stream"
-                class="menu bg-base-200 rounded-box mt-2 w-full"
-              >
-                <button
-                  :for={{dom_id, member} <- @streams.search_results}
-                  id={dom_id}
-                  type="button"
-                  phx-click="select_member"
-                  phx-value-member_id={member.discord_id}
-                  class="flex items-center gap-3 p-3 text-left hover:bg-base-300 rounded-lg"
-                >
-                  <img src={member.avatar_url} class="size-9 rounded-full" />
-                  <span>{member.display_name || member.username}</span>
-                </button>
-              </div>
-            </div>
-
-            <div :if={@selected_member} id="selected-economy-member" class="flex items-center gap-3">
-              <img src={@selected_member.avatar_url} class="size-12 rounded-full" />
-              <div class="flex-1">
-                <div class="font-semibold">
-                  {@selected_member.display_name || @selected_member.username}
-                </div>
+            <.member_picker
+              id="economy-member"
+              query={@search_query}
+              results={@streams.search_results}
+              selected={@selected_member}
+              search_event="search_members"
+              select_event="select_member"
+              clear_event="clear_member"
+              search_trigger={:keyup}
+              label="Member"
+              clear_label="Change"
+              clear_id="clear-economy-member"
+              show_results={@search_result_count > 0}
+              stream_results
+            >
+              <:selected_detail>
                 <div id="selected-member-balance" class="text-sm text-base-content/60">
                   Current balance: {@selected_balance} coins
                 </div>
-              </div>
-              <button
-                id="clear-economy-member"
-                type="button"
-                phx-click="clear_member"
-                class="btn btn-ghost btn-sm"
-              >
-                Change
-              </button>
-            </div>
+              </:selected_detail>
+            </.member_picker>
 
             <.form
               for={@form}
@@ -297,7 +260,7 @@ defmodule DdbmWeb.AdminEconomyLive do
             </div>
           </div>
         </section>
-      </div>
+      </.admin_shell>
     </Layouts.app>
     """
   end

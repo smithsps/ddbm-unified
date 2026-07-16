@@ -25,11 +25,6 @@ defmodule DdbmDiscord.RoleMenuInteractions do
   alias DdbmDiscord.RoleMenuView
   alias DdbmDiscord.Helpers.Interaction, as: Helper
 
-  # Interaction response types.
-  @channel_message 4
-  @update_message 7
-  @ephemeral_flag 64
-
   @doc "Handles a role-menu button click."
   def handle_button(%{data: %{custom_id: "rr:open:" <> menu_id}} = interaction) do
     open_panel(interaction, menu_id)
@@ -54,11 +49,11 @@ defmodule DdbmDiscord.RoleMenuInteractions do
         held = member_role_ids(interaction)
 
         result =
-          respond(interaction, @channel_message, %{
-            flags: @ephemeral_flag,
-            content: panel_header(menu),
-            components: RoleMenuView.panel_components(menu, held)
-          })
+          Helper.reply_ephemeral_components(
+            interaction,
+            panel_header(menu),
+            RoleMenuView.panel_components(menu, held)
+          )
 
         if successful?(result), do: replace_open_panel(interaction)
         result
@@ -232,20 +227,16 @@ defmodule DdbmDiscord.RoleMenuInteractions do
         message -> panel_header(menu) <> "\n\n⚠️ " <> message
       end
 
-    respond(interaction, @update_message, %{
+    Helper.update_message(interaction, %{
       content: content,
       components: RoleMenuView.panel_components(menu, MapSet.to_list(held))
     })
   end
 
   defp update_unavailable_panel(interaction, message) do
-    respond(interaction, @update_message, %{
+    Helper.update_message(interaction, %{
       content: "⚠️ " <> message,
       components: []
     })
-  end
-
-  defp respond(interaction, type, data) do
-    DiscordApi.create_interaction_response(interaction, %{type: type, data: data})
   end
 end
