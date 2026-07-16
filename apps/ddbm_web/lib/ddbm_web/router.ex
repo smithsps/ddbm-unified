@@ -51,7 +51,15 @@ defmodule DdbmWeb.Router do
       live "/tokens/log", LogLive, :index
       live "/tokens/give", GiveLive, :index
       live "/betting", BettingLive, :index
+    end
+
+    live_session :admin,
+      on_mount: [
+        {DdbmWeb.UserAuth, :require_authenticated_user},
+        {DdbmWeb.AdminAccess, :require_admin}
+      ] do
       live "/admin", AdminLive, :index
+      live "/admin/economy", AdminEconomyLive, :index
       live "/admin/riot-links", AdminRiotLinksLive, :index
       live "/admin/role-menus", AdminRoleMenusLive, :index
     end

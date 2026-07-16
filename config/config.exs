@@ -16,6 +16,18 @@ config :ddbm,
 # Riot queue ids eligible for auto-betting (default: ranked solo/flex, normal
 # draft, quickplay). Overridable via RIOT_BETTING_QUEUES in runtime.exs.
 config :ddbm, :riot_betting_queues, [420, 440, 400, 490]
+config :ddbm, :riot_auto_watch_limit, 40
+
+config :ddbm, Ddbm.Riot.RateLimiter,
+  per_second: 18,
+  per_window: 98,
+  discovery_per_window: 80
+
+config :ddbm, Ddbm.Riot,
+  discovery_poll_seconds: 60,
+  tracking_poll_seconds: 120,
+  history_poll_seconds: 180,
+  result_poll_seconds: 120
 
 config :ddbm, :role_menu_role_provider, DdbmDiscord.GuildRoleProvider
 

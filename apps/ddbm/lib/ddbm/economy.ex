@@ -27,10 +27,61 @@ defmodule Ddbm.Economy do
   """
   @spec balance(String.t()) :: integer()
   def balance(user_id) do
+    user_id = to_string(user_id)
+
     LedgerEntry
     |> where([e], e.user_id == ^user_id)
     |> Repo.aggregate(:sum, :amount)
     |> Kernel.||(0)
+  end
+
+  ## Administration
+
+  @doc """
+  Applies a signed, nonzero admin adjustment and records who performed it.
+
+  Negative adjustments are rejected when they would make the member's balance
+  negative. The balance check, ledger insert and resulting-balance read all run
+  in one transaction.
+  """
+  @spec admin_adjust(String.t() | integer(), integer(), String.t() | integer(), String.t() | nil) ::
+          {:ok, LedgerEntry.t(), integer()}
+          | {:error, :insufficient_balance | Ecto.Changeset.t()}
+  def admin_adjust(user_id, amount, actor_id, note \\ nil) do
+    attrs = %{
+      user_id: normalize_id(user_id),
+      amount: amount,
+      reason: "admin_adjust",
+      ref_id: nil,
+      actor_id: normalize_id(actor_id),
+      note: normalize_note(note)
+    }
+
+    Multi.new()
+    |> Multi.run(:adjustment, fn repo, _changes -> admin_adjust_within(repo, attrs) end)
+    |> Multi.run(:new_balance, fn repo, %{adjustment: entry} ->
+      {:ok, balance_within(repo, entry.user_id)}
+    end)
+    |> Repo.transaction()
+    |> case do
+      {:ok, %{adjustment: entry, new_balance: new_balance}} ->
+        {:ok, entry, new_balance}
+
+      {:error, :adjustment, reason, _changes} ->
+        {:error, reason}
+    end
+  end
+
+  @doc "Returns the most recent admin adjustments, newest first."
+  @spec list_admin_adjustments(non_neg_integer()) :: [LedgerEntry.t()]
+  def list_admin_adjustments(limit \\ 50) do
+    limit = if is_integer(limit), do: limit |> max(0) |> min(200), else: 50
+
+    LedgerEntry
+    |> where([e], e.reason == "admin_adjust")
+    |> order_by([e], desc: e.inserted_at, desc: e.id)
+    |> limit(^limit)
+    |> Repo.all()
   end
 
   ## Overflow pool
@@ -332,6 +383,46 @@ defmodule Ddbm.Economy do
     |> where([e], e.inserted_at >= ^day_start)
     |> Repo.aggregate(:sum, :amount)
     |> Kernel.||(0)
+  end
+
+  defp admin_adjust_within(repo, attrs) do
+    changeset =
+      %LedgerEntry{}
+      |> LedgerEntry.changeset(attrs)
+      |> Ecto.Changeset.validate_required([:actor_id])
+
+    amount = Ecto.Changeset.get_field(changeset, :amount)
+    user_id = Ecto.Changeset.get_field(changeset, :user_id)
+
+    cond do
+      not changeset.valid? ->
+        {:error, changeset}
+
+      amount < 0 and balance_within(repo, user_id) + amount < 0 ->
+        {:error, :insufficient_balance}
+
+      true ->
+        repo.insert(changeset)
+    end
+  end
+
+  defp balance_within(repo, user_id) do
+    LedgerEntry
+    |> where([e], e.user_id == ^user_id)
+    |> repo.aggregate(:sum, :amount)
+    |> Kernel.||(0)
+  end
+
+  defp normalize_id(nil), do: ""
+  defp normalize_id(id), do: id |> to_string() |> String.trim()
+
+  defp normalize_note(nil), do: nil
+
+  defp normalize_note(note) do
+    case note |> to_string() |> String.trim() do
+      "" -> nil
+      trimmed -> trimmed
+    end
   end
 
   defp insert_entry(attrs) do

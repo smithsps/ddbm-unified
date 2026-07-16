@@ -1,7 +1,7 @@
 defmodule DdbmWeb.LogLive do
   use DdbmWeb, :live_view
 
-  alias Ddbm.Tokens
+  alias Ddbm.{Discord, Tokens}
   alias Ddbm.Tokens.Token
   import DdbmWeb.TokenComponents
 
@@ -17,8 +17,14 @@ defmodule DdbmWeb.LogLive do
         |> assign(:per_page, 20)
         |> assign(:filter_token, nil)
         |> assign(:view_mode, :my_transactions)
+        |> assign(:admin?, DdbmWeb.AdminAccess.admin?(current_user))
+        |> assign(:selected_filter_member, nil)
+        |> assign(:member_search_query, "")
+        |> assign(:member_search_count, 0)
         |> assign(:all_tokens, Token.all())
         |> stream_configure(:transactions, dom_id: &"transaction-#{&1.id}")
+        |> stream_configure(:member_search_results, dom_id: &"log-member-#{&1.discord_id}")
+        |> stream(:member_search_results, [])
         |> load_transactions()
 
       {:ok, socket}
@@ -29,15 +35,74 @@ defmodule DdbmWeb.LogLive do
 
   @impl true
   def handle_event("toggle_view_mode", %{"mode" => mode}, socket) do
-    new_mode = String.to_existing_atom(mode)
+    new_mode = if mode == "all_transactions", do: :all_transactions, else: :my_transactions
 
     socket =
       socket
       |> assign(:view_mode, new_mode)
+      |> clear_member_filter()
       |> assign(:page, 1)
       |> load_transactions()
 
     {:noreply, socket}
+  end
+
+  def handle_event("search_log_members", %{"query" => query}, socket) do
+    if admin_event?(socket) do
+      guild_id = Application.get_env(:ddbm_discord, :guild_id, "")
+
+      results =
+        if String.length(String.trim(query)) >= 2 and guild_id != "" do
+          Discord.search_members(query, guild_id)
+        else
+          []
+        end
+
+      {:noreply,
+       socket
+       |> assign(:member_search_query, query)
+       |> assign(:member_search_count, length(results))
+       |> stream(:member_search_results, results, reset: true)}
+    else
+      {:noreply, unauthorized_filter_event(socket)}
+    end
+  end
+
+  def handle_event("select_log_member", %{"member_id" => member_id}, socket) do
+    if admin_event?(socket) do
+      guild_id = Application.get_env(:ddbm_discord, :guild_id, "")
+
+      case Discord.get_member(member_id, guild_id) do
+        nil ->
+          {:noreply, put_flash(socket, :error, "That member is no longer available.")}
+
+        member ->
+          member = Discord.add_avatar_url(member)
+
+          {:noreply,
+           socket
+           |> assign(:selected_filter_member, member)
+           |> assign(:member_search_query, member.display_name || member.username)
+           |> assign(:member_search_count, 0)
+           |> assign(:page, 1)
+           |> stream(:member_search_results, [], reset: true)
+           |> load_transactions()}
+      end
+    else
+      {:noreply, unauthorized_filter_event(socket)}
+    end
+  end
+
+  def handle_event("clear_log_member", _params, socket) do
+    if admin_event?(socket) do
+      {:noreply,
+       socket
+       |> clear_member_filter()
+       |> assign(:page, 1)
+       |> load_transactions()}
+    else
+      {:noreply, unauthorized_filter_event(socket)}
+    end
   end
 
   @impl true
@@ -101,10 +166,14 @@ defmodule DdbmWeb.LogLive do
     <Layouts.app flash={@flash} current_user={@current_user}>
       <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
         <h1 class="text-3xl font-bold text-base-content mb-8">
-          <%= if @view_mode == :my_transactions do %>
-            My Token Log
+          <%= if @selected_filter_member do %>
+            Token Log for {@selected_filter_member.display_name || @selected_filter_member.username}
           <% else %>
-            All Token Activity
+            <%= if @view_mode == :my_transactions do %>
+              My Token Log
+            <% else %>
+              All Token Activity
+            <% end %>
           <% end %>
         </h1>
 
@@ -167,6 +236,65 @@ defmodule DdbmWeb.LogLive do
             >
               All Transactions
             </button>
+          </div>
+        </div>
+
+        <div :if={@admin?} id="log-admin-member-filter" class="card bg-base-100 shadow-sm mb-6">
+          <div class="card-body p-4">
+            <div class="flex items-center gap-2">
+              <span class="font-medium">Admin user filter</span>
+              <span class="text-sm text-base-content/60">Shows sent and received transactions</span>
+            </div>
+
+            <div :if={is_nil(@selected_filter_member)} class="relative">
+              <input
+                id="log-member-search"
+                type="search"
+                name="query"
+                value={@member_search_query}
+                placeholder="Search Discord members"
+                class="input input-bordered w-full"
+                phx-keyup="search_log_members"
+                phx-debounce="200"
+              />
+              <div
+                :if={@member_search_count > 0}
+                id="log-member-results"
+                phx-update="stream"
+                class="menu bg-base-200 rounded-box mt-2 w-full"
+              >
+                <button
+                  :for={{dom_id, member} <- @streams.member_search_results}
+                  id={dom_id}
+                  type="button"
+                  phx-click="select_log_member"
+                  phx-value-member_id={member.discord_id}
+                  class="flex items-center gap-3 p-3 text-left hover:bg-base-300 rounded-lg"
+                >
+                  <img src={member.avatar_url} class="size-9 rounded-full" />
+                  <span>{member.display_name || member.username}</span>
+                </button>
+              </div>
+            </div>
+
+            <div
+              :if={@selected_filter_member}
+              id="selected-log-member"
+              class="flex items-center gap-3"
+            >
+              <img src={@selected_filter_member.avatar_url} class="size-10 rounded-full" />
+              <span class="font-medium flex-1">
+                {@selected_filter_member.display_name || @selected_filter_member.username}
+              </span>
+              <button
+                id="clear-log-member"
+                type="button"
+                phx-click="clear_log_member"
+                class="btn btn-ghost btn-sm"
+              >
+                Clear filter
+              </button>
+            </div>
           </div>
         </div>
 
@@ -246,6 +374,7 @@ defmodule DdbmWeb.LogLive do
     per_page = socket.assigns.per_page
     filter_token = socket.assigns.filter_token
     view_mode = socket.assigns.view_mode
+    selected_member = socket.assigns.selected_filter_member
 
     opts = [
       page: page,
@@ -260,12 +389,16 @@ defmodule DdbmWeb.LogLive do
       end
 
     result =
-      case view_mode do
-        :my_transactions ->
+      cond do
+        selected_member ->
+          opts = Keyword.put(opts, :direction, :all)
+          Tokens.get_transactions_by_user(selected_member.discord_id, opts)
+
+        view_mode == :my_transactions ->
           opts = Keyword.put(opts, :direction, :all)
           Tokens.get_transactions_by_user(current_user.discord_id, opts)
 
-        :all_transactions ->
+        true ->
           Tokens.get_all_transactions(opts)
       end
 
@@ -273,5 +406,21 @@ defmodule DdbmWeb.LogLive do
     |> assign(:total_count, result.total_count)
     |> assign(:total_pages, result.total_pages)
     |> stream(:transactions, result.entries, reset: true)
+  end
+
+  defp clear_member_filter(socket) do
+    socket
+    |> assign(:selected_filter_member, nil)
+    |> assign(:member_search_query, "")
+    |> assign(:member_search_count, 0)
+    |> stream(:member_search_results, [], reset: true)
+  end
+
+  defp admin_event?(socket) do
+    socket.assigns.admin? and DdbmWeb.AdminAccess.admin?(socket.assigns.current_user)
+  end
+
+  defp unauthorized_filter_event(socket) do
+    put_flash(socket, :error, "You are not authorized to filter another member's token log.")
   end
 end

@@ -35,6 +35,47 @@ defmodule Ddbm.EconomyTest do
     end
   end
 
+  describe "admin_adjust/4" do
+    test "credits coins and persists normalized audit information" do
+      assert {:ok, entry, 125} = Economy.admin_adjust(123, 125, 456, "  contest prize  ")
+
+      assert entry.user_id == "123"
+      assert entry.actor_id == "456"
+      assert entry.note == "contest prize"
+      assert entry.reason == "admin_adjust"
+      assert entry.ref_id == nil
+      assert Economy.balance("123") == 125
+    end
+
+    test "allows a covered debit and rejects a debit that would go negative" do
+      assert {:ok, _entry, 100} = Economy.admin_adjust(@user, 100, "admin")
+
+      assert {:ok, %LedgerEntry{amount: -60}, 40} =
+               Economy.admin_adjust(@user, -60, "admin", "correction")
+
+      assert {:error, :insufficient_balance} = Economy.admin_adjust(@user, -41, "admin")
+      assert Economy.balance(@user) == 40
+    end
+
+    test "rejects zero and an absent actor with changesets" do
+      assert {:error, %Ecto.Changeset{} = zero} = Economy.admin_adjust(@user, 0, "admin")
+      assert "must be nonzero" in errors_on(zero).amount
+
+      assert {:error, %Ecto.Changeset{} = actor} = Economy.admin_adjust(@user, 10, "  ")
+      assert "can't be blank" in errors_on(actor).actor_id
+      assert Economy.balance(@user) == 0
+    end
+
+    test "multiple nil-ref adjustments are allowed and listed newest first" do
+      assert {:ok, first, _} = Economy.admin_adjust(@user, 10, "admin", "first")
+      assert {:ok, second, _} = Economy.admin_adjust(@user, 20, "admin", "second")
+
+      assert [listed_second, listed_first] = Economy.list_admin_adjustments(2)
+      assert listed_second.id == second.id
+      assert listed_first.id == first.id
+    end
+  end
+
   describe "ensure_starting_grant/1" do
     test "grants once and is idempotent" do
       assert {:ok, %LedgerEntry{}} = Economy.ensure_starting_grant(@user)

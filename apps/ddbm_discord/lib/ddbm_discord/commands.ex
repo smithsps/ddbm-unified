@@ -12,7 +12,6 @@ defmodule DdbmDiscord.Commands do
     [
       give_command(),
       token_command(),
-      token_admin_command(),
       register_command(),
       unregister_command(),
       balance_command(),
@@ -46,11 +45,22 @@ defmodule DdbmDiscord.Commands do
           description: "Open a new wager.",
           options: [
             %{type: 3, name: "title", description: "What's being wagered on?", required: true},
-            %{type: 6, name: "subject", description: "Whose game is this? (optional)", required: false},
+            %{
+              type: 6,
+              name: "subject",
+              description: "Whose game is this? (optional)",
+              required: false
+            },
             %{
               type: 4,
               name: "locks_in",
-              description: "Minutes until betting locks (default 10).",
+              description: "Minutes until lock (auto-resolve defaults to and allows at most 5).",
+              required: false
+            },
+            %{
+              type: 5,
+              name: "auto_resolve",
+              description: "Find the subject's finished Riot game and resolve automatically.",
               required: false
             }
           ]
@@ -75,6 +85,11 @@ defmodule DdbmDiscord.Commands do
               required: false
             }
           ]
+        },
+        %{
+          type: 1,
+          name: "mine",
+          description: "Show your active bets and estimated returns."
         },
         %{
           type: 1,
@@ -166,29 +181,6 @@ defmodule DdbmDiscord.Commands do
               description: "Filter by token type.",
               required: false,
               choices: token_choices()
-            }
-          ]
-        }
-      ]
-    }
-  end
-
-  defp token_admin_command do
-    %{
-      name: "token-admin",
-      description: "Manage tokens for other users.",
-      default_member_permissions: "8",
-      options: [
-        %{
-          type: 1,
-          name: "list",
-          description: "List recent token transactions.",
-          options: [
-            %{
-              type: 6,
-              name: "user",
-              description: "The user to view.",
-              required: true
             }
           ]
         }

@@ -52,10 +52,41 @@ if discord_token = env["DISCORD_TOKEN"] || System.get_env("DISCORD_TOKEN") do
   end
 end
 
-# Riot auto-betting (lolstats-friends integration). Unset LOLSTATS_API_URL
-# turns the whole feature off (the worker no-ops).
-if lolstats_url = env["LOLSTATS_API_URL"] || System.get_env("LOLSTATS_API_URL") do
-  config :ddbm, Ddbm.Lolstats.Client, base_url: lolstats_url
+# Direct Riot API integration. The rest of betting remains available when the
+# key is absent; verification and automatic resolution are disabled.
+if riot_api_key = env["RIOT_API_KEY"] || System.get_env("RIOT_API_KEY") do
+  config :ddbm, Ddbm.Riot.Client, api_key: riot_api_key
+end
+
+riot_watch_limit = env["RIOT_AUTO_WATCH_LIMIT"] || System.get_env("RIOT_AUTO_WATCH_LIMIT")
+config :ddbm, :riot_auto_watch_limit, min(String.to_integer(riot_watch_limit || "40"), 40)
+
+if value = env["RIOT_RATE_LIMIT_PER_SECOND"] || System.get_env("RIOT_RATE_LIMIT_PER_SECOND") do
+  config :ddbm, Ddbm.Riot.RateLimiter, per_second: String.to_integer(value)
+end
+
+if value = env["RIOT_RATE_LIMIT_PER_120"] || System.get_env("RIOT_RATE_LIMIT_PER_120") do
+  config :ddbm, Ddbm.Riot.RateLimiter, per_window: String.to_integer(value)
+end
+
+if value = env["RIOT_DISCOVERY_LIMIT_PER_120"] || System.get_env("RIOT_DISCOVERY_LIMIT_PER_120") do
+  config :ddbm, Ddbm.Riot.RateLimiter, discovery_per_window: String.to_integer(value)
+end
+
+if value = env["RIOT_DISCOVERY_POLL_SECONDS"] || System.get_env("RIOT_DISCOVERY_POLL_SECONDS") do
+  config :ddbm, Ddbm.Riot, discovery_poll_seconds: String.to_integer(value)
+end
+
+if value = env["RIOT_TRACKING_POLL_SECONDS"] || System.get_env("RIOT_TRACKING_POLL_SECONDS") do
+  config :ddbm, Ddbm.Riot, tracking_poll_seconds: String.to_integer(value)
+end
+
+if value = env["RIOT_HISTORY_POLL_SECONDS"] || System.get_env("RIOT_HISTORY_POLL_SECONDS") do
+  config :ddbm, Ddbm.Riot, history_poll_seconds: String.to_integer(value)
+end
+
+if value = env["RIOT_RESULT_POLL_SECONDS"] || System.get_env("RIOT_RESULT_POLL_SECONDS") do
+  config :ddbm, Ddbm.Riot, result_poll_seconds: String.to_integer(value)
 end
 
 if riot_guild_id = env["DISCORD_GUILD_ID"] || System.get_env("DISCORD_GUILD_ID") do

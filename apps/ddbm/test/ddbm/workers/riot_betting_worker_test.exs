@@ -1,387 +1,501 @@
 defmodule Ddbm.Workers.RiotBettingWorkerTest do
   use Ddbm.DataCase, async: false
 
-  alias Ddbm.Betting
+  alias Ddbm.{Betting, Economy, Riot}
   alias Ddbm.Betting.Match
-  alias Ddbm.Economy
-  alias Ddbm.Economy.LedgerEntry
-  alias Ddbm.Lolstats
+  alias Ddbm.Riot.{Client, MatchCache, RateLimiter}
   alias Ddbm.Workers.RiotBettingWorker
 
   @guild "riot-guild"
 
   setup do
-    prev_client = Application.get_env(:ddbm, Ddbm.Lolstats.Client, [])
-    prev_guild = Application.get_env(:ddbm, :riot_betting_guild_id)
-
-    Application.put_env(
-      :ddbm,
-      Ddbm.Lolstats.Client,
-      Keyword.put(prev_client, :base_url, "http://lolstats.test")
-    )
-
-    Application.put_env(:ddbm, :riot_betting_guild_id, @guild)
-
-    on_exit(fn ->
-      Application.put_env(:ddbm, Ddbm.Lolstats.Client, prev_client)
-      Application.put_env(:ddbm, :riot_betting_guild_id, prev_guild)
-    end)
-
+    RateLimiter.reset()
+    MatchCache.clear()
     :ok
   end
 
-  ## Helpers
-
-  defp link!(discord_id, display_name, puuids) do
+  defp watched_account!(discord_id \\ "subject", puuid \\ "puuid-a", opts \\ []) do
     {:ok, link} =
-      Lolstats.upsert_link(%{
+      Riot.upsert_link(%{
         discord_user_id: discord_id,
-        display_name: display_name,
-        puuids: Jason.encode!(puuids)
+        display_name: Keyword.get(opts, :name, "Alice")
       })
 
-    link
+    {:ok, account} =
+      Riot.create_account(link, %{
+        puuid: puuid,
+        game_name: "Alice",
+        tag_line: "NA1",
+        platform_id: "NA1",
+        regional_route: "AMERICAS",
+        auto_watch: Keyword.get(opts, :watch, true),
+        privacy_hidden: Keyword.get(opts, :privacy, false)
+      })
+
+    {link, account}
   end
 
-  defp game(overrides \\ %{}) do
+  defp live_game(overrides \\ %{}) do
+    started = DateTime.add(DateTime.utc_now(), -60, :second) |> DateTime.to_unix(:millisecond)
+
     Map.merge(
       %{
-        "game_id" => "111",
-        "platform_id" => "NA1",
-        "riot_match_id" => "NA1_111",
-        "game_start_time" => 1_760_000_000_000,
-        "queue_id" => 420,
-        "players" => [
-          %{
-            "puuid" => "puuid-a",
-            "display_name" => "Alice",
-            "champion_id" => 64,
-            "team_id" => 100
-          }
-        ]
+        "gameId" => 111,
+        "platformId" => "NA1",
+        "gameQueueConfigId" => 420,
+        "gameStartTime" => started,
+        "participants" => [%{"puuid" => "puuid-a", "teamId" => 100, "championId" => 1}]
       },
       overrides
     )
   end
 
-  # Stubs both endpoints: /api/live serves `games`, /api/matches/:id/result
-  # serves from the `results` map (missing key -> 404, like lolstats before
-  # ingestion).
-  defp stub_api(games, opts \\ []) do
-    updated_at = Keyword.get(opts, :updated_at, DateTime.utc_now())
-    results = Keyword.get(opts, :results, %{})
+  defp match_detail(overrides \\ %{}) do
+    started = DateTime.add(DateTime.utc_now(), -1_800, :second) |> DateTime.to_unix(:millisecond)
+    ended = DateTime.add(DateTime.utc_now(), -30, :second) |> DateTime.to_unix(:millisecond)
 
-    Req.Test.stub(Ddbm.Lolstats.Client, fn conn ->
-      case conn.path_info do
-        ["api", "live"] ->
-          Req.Test.json(conn, %{
-            "updated_at" => updated_at && DateTime.to_iso8601(updated_at),
-            "games" => games
-          })
+    base = %{
+      "metadata" => %{"matchId" => "NA1_111"},
+      "info" => %{
+        "gameId" => 111,
+        "platformId" => "NA1",
+        "queueId" => 420,
+        "gameStartTimestamp" => started,
+        "gameEndTimestamp" => ended,
+        "gameDuration" => 1_770,
+        "participants" => [%{"puuid" => "puuid-a", "win" => true, "teamId" => 100}]
+      }
+    }
 
-        ["api", "matches", match_id, "result"] ->
-          case Map.get(results, match_id) do
-            nil -> conn |> Plug.Conn.put_status(404) |> Req.Test.json(%{"detail" => "not found"})
-            result -> Req.Test.json(conn, result)
-          end
+    deep_merge(base, overrides)
+  end
+
+  defp stub(handler), do: Req.Test.stub(Client, handler)
+
+  test "discovery opens once with an authoritative five-minute lock and exact subject" do
+    watched_account!()
+    stub(fn conn -> Req.Test.json(conn, live_game()) end)
+
+    assert :ok = RiotBettingWorker.tick(@guild)
+    [match] = Betting.list_auto_pending_matches()
+    assert match.subject_puuid == "puuid-a"
+    assert match.riot_match_id == "NA1_111"
+    assert match.riot_regional_route == "AMERICAS"
+    assert DateTime.diff(match.locks_at, match.game_started_at, :second) == 300
+
+    assert :ok = RiotBettingWorker.tick(@guild)
+    assert length(Betting.list_auto_pending_matches()) == 1
+  end
+
+  test "late, invalid-start, wrong-queue, and privacy-hidden games do not open" do
+    {_link, account} = watched_account!()
+
+    for game <- [
+          live_game(%{
+            "gameStartTime" =>
+              DateTime.add(DateTime.utc_now(), -301, :second) |> DateTime.to_unix(:millisecond)
+          }),
+          live_game(%{"gameStartTime" => 0}),
+          live_game(%{"gameQueueConfigId" => 450})
+        ] do
+      Riot.record_poll(account, %{next_poll_at: nil})
+
+      Ddbm.Repo.update_all(from(a in Ddbm.Riot.RiotAccount, where: a.id == ^account.id),
+        set: [next_poll_at: nil]
+      )
+
+      stub(fn conn -> Req.Test.json(conn, game) end)
+      RiotBettingWorker.tick(@guild)
+    end
+
+    assert Betting.list_auto_pending_matches() == []
+
+    {:ok, hidden} = Riot.set_privacy_hidden(account, true)
+    refute hidden.auto_watch
+    stub(fn conn -> Req.Test.json(conn, live_game()) end)
+    RiotBettingWorker.tick(@guild)
+    assert Betting.list_auto_pending_matches() == []
+  end
+
+  test "multiple watched participants dedupe and opposing linked teams skip" do
+    watched_account!("one", "p1", name: "One")
+    watched_account!("two", "p2", name: "Two")
+    players = [%{"puuid" => "p1", "teamId" => 100}, %{"puuid" => "p2", "teamId" => 200}]
+    stub(fn conn -> Req.Test.json(conn, live_game(%{"participants" => players})) end)
+    RiotBettingWorker.tick(@guild)
+    assert Betting.list_auto_pending_matches() == []
+  end
+
+  test "game disappearance transitions to Match-v5 settlement using stored puuid" do
+    watched_account!()
+    stub(fn conn -> Req.Test.json(conn, live_game()) end)
+    RiotBettingWorker.tick(@guild)
+    [opened] = Betting.list_auto_pending_matches()
+    {:ok, _} = Betting.place_bet(opened, "winner", "win", 100)
+    {:ok, _} = Betting.place_bet(opened, "loser", "lose", 100)
+    due!(opened)
+
+    stub(fn conn ->
+      case conn.request_path do
+        "/lol/spectator/v5/active-games/by-summoner/puuid-a" ->
+          conn |> Plug.Conn.put_status(404) |> Req.Test.json(%{})
       end
     end)
+
+    RiotBettingWorker.tick(@guild)
+    first_miss = Betting.get_match(opened.id)
+    assert first_miss.auto_status == "watching"
+    assert first_miss.riot_tracking_misses == 1
+    due!(first_miss)
+
+    RiotBettingWorker.tick(@guild)
+    awaiting = Betting.get_match(opened.id)
+    assert awaiting.auto_status == "awaiting_result"
+    assert awaiting.riot_tracking_misses == 2
+    due!(awaiting)
+
+    stub(fn conn -> Req.Test.json(conn, match_detail()) end)
+    RiotBettingWorker.tick(@guild)
+    assert %{state: "resolved", outcome: "win"} = Betting.get_match(opened.id)
+    assert Economy.balance("winner") == 600
   end
 
-  defp result(overrides \\ %{}) do
-    Map.merge(
-      %{
-        "match_id" => "NA1_111",
-        "game_duration_seconds" => 1800,
-        "remake" => false,
-        "participants" => [%{"puuid" => "puuid-a", "win" => true, "team_id" => 100}]
-      },
-      overrides
+  test "remakes cancel and refund" do
+    watched_account!()
+    started = DateTime.add(DateTime.utc_now(), -200, :second)
+
+    {:ok, match} =
+      Betting.open_auto_match(%{
+        guild_id: @guild,
+        title: "remake",
+        subject_discord_id: "subject",
+        subject_puuid: "puuid-a",
+        riot_game_id: "111",
+        riot_match_id: "NA1_111",
+        riot_platform_id: "NA1",
+        riot_regional_route: "AMERICAS",
+        game_started_at: started,
+        locks_at: DateTime.add(started, 300, :second)
+      })
+
+    {:ok, _} = Betting.place_bet(match, "bettor", "win", 100)
+    {:ok, ended} = Betting.mark_game_ended(match, DateTime.utc_now())
+    due!(ended)
+    stub(fn conn -> Req.Test.json(conn, match_detail(%{"info" => %{"gameDuration" => 200}})) end)
+    RiotBettingWorker.tick(@guild)
+    assert Betting.get_match(match.id).state == "canceled"
+    assert Economy.balance("bettor") == 500
+  end
+
+  test "missing duration is treated as a remake and refunded" do
+    watched_account!()
+    started = DateTime.add(DateTime.utc_now(), -200, :second)
+
+    {:ok, match} =
+      Betting.open_auto_match(%{
+        guild_id: @guild,
+        title: "missing duration",
+        subject_discord_id: "subject",
+        subject_puuid: "puuid-a",
+        riot_game_id: "111",
+        riot_match_id: "NA1_111",
+        riot_platform_id: "NA1",
+        riot_regional_route: "AMERICAS",
+        game_started_at: started,
+        locks_at: DateTime.add(started, 300, :second)
+      })
+
+    {:ok, _} = Betting.place_bet(match, "bettor", "win", 100)
+    {:ok, ended} = Betting.mark_game_ended(match, DateTime.utc_now())
+    due!(ended)
+    stub(fn conn -> Req.Test.json(conn, match_detail(%{"info" => %{"gameDuration" => nil}})) end)
+    RiotBettingWorker.tick(@guild)
+    assert Betting.get_match(match.id).state == "canceled"
+    assert Economy.balance("bettor") == 500
+  end
+
+  test "legacy awaiting-result matches use route and subject fallbacks" do
+    watched_account!()
+    started = DateTime.add(DateTime.utc_now(), -1_800, :second)
+
+    {:ok, match} =
+      Betting.open_auto_match(%{
+        guild_id: @guild,
+        title: "legacy",
+        subject_discord_id: "subject",
+        subject_puuid: "puuid-a",
+        riot_game_id: "111",
+        riot_match_id: "NA1_111",
+        riot_platform_id: "NA1",
+        riot_regional_route: "AMERICAS",
+        game_started_at: started,
+        locks_at: DateTime.add(started, 300, :second)
+      })
+
+    {:ok, ended} = Betting.mark_game_ended(match, DateTime.add(DateTime.utc_now(), -60, :second))
+
+    Match
+    |> where([m], m.id == ^ended.id)
+    |> Ddbm.Repo.update_all(
+      set: [
+        subject_puuid: nil,
+        riot_regional_route: nil,
+        game_started_at: nil,
+        next_riot_poll_at: nil
+      ]
     )
+
+    stub(fn conn -> Req.Test.json(conn, match_detail()) end)
+    assert :ok = RiotBettingWorker.tick(@guild)
+    assert %{state: "resolved", outcome: "win"} = Betting.get_match(match.id)
   end
 
-  defp only_auto_match do
-    [match] = Betting.list_auto_pending_matches()
-    match
+  test "legacy watching matches poll linked accounts instead of a nil subject" do
+    watched_account!("subject", "puuid-a", watch: false)
+    started = DateTime.add(DateTime.utc_now(), -120, :second)
+
+    {:ok, match} =
+      Betting.open_auto_match(%{
+        guild_id: @guild,
+        title: "legacy live",
+        subject_discord_id: "subject",
+        subject_puuid: "puuid-a",
+        riot_game_id: "111",
+        riot_match_id: "NA1_111",
+        riot_platform_id: "NA1",
+        riot_regional_route: "AMERICAS",
+        game_started_at: started,
+        locks_at: DateTime.add(started, 300, :second)
+      })
+
+    Match
+    |> where([m], m.id == ^match.id)
+    |> Ddbm.Repo.update_all(
+      set: [subject_puuid: nil, game_started_at: nil, next_riot_poll_at: nil]
+    )
+
+    stub(fn conn -> Req.Test.json(conn, live_game()) end)
+    RiotBettingWorker.tick(@guild)
+    assert %{auto_status: "watching", riot_tracking_misses: 0} = Betting.get_match(match.id)
   end
 
-  defp ledger_count(reason) do
-    LedgerEntry |> where([e], e.reason == ^reason) |> Repo.aggregate(:count)
+  test "malformed legacy result rows do not crash or block the tick" do
+    watched_account!("subject", "puuid-a", watch: false)
+    started = DateTime.add(DateTime.utc_now(), -1_800, :second)
+
+    {:ok, match} =
+      Betting.open_auto_match(%{
+        guild_id: @guild,
+        title: "malformed legacy",
+        subject_discord_id: "subject",
+        subject_puuid: "puuid-a",
+        riot_game_id: "111",
+        riot_match_id: "UNKNOWN_111",
+        riot_platform_id: nil,
+        riot_regional_route: nil,
+        game_started_at: started,
+        locks_at: DateTime.add(started, 300, :second)
+      })
+
+    {:ok, ended} = Betting.mark_game_ended(match, DateTime.utc_now())
+    due!(ended)
+    assert :ok = RiotBettingWorker.tick(@guild)
+
+    assert %{auto_status: "awaiting_result", state: "open", next_riot_poll_at: next} =
+             Betting.get_match(match.id)
+
+    assert next
   end
 
-  ## Opening
+  test "transient result errors never abandon an overdue match" do
+    watched_account!()
+    started = DateTime.add(DateTime.utc_now(), -7_200, :second)
 
-  describe "auto-open" do
-    test "opens a match for a linked friend in an allowlisted queue" do
-      link!("d-alice", "Alice", ["puuid-a"])
-      stub_api([game()])
+    {:ok, match} =
+      Betting.open_auto_match(%{
+        guild_id: @guild,
+        title: "outage",
+        subject_discord_id: "subject",
+        subject_puuid: "puuid-a",
+        riot_game_id: "111",
+        riot_match_id: "NA1_111",
+        riot_platform_id: "NA1",
+        riot_regional_route: "AMERICAS",
+        game_started_at: started,
+        locks_at: DateTime.add(started, 300, :second)
+      })
 
-      assert :ok = RiotBettingWorker.tick(@guild)
+    {:ok, ended} =
+      Betting.mark_game_ended(match, DateTime.add(DateTime.utc_now(), -3_600, :second))
 
-      match = only_auto_match()
-      assert match.auto
-      assert match.state == "open"
-      assert match.auto_status == "watching"
-      assert match.created_by == "system"
-      assert match.subject_discord_id == "d-alice"
-      assert match.guild_id == @guild
-      assert match.riot_game_id == "111"
-      assert match.riot_platform_id == "NA1"
-      assert match.riot_match_id == "NA1_111"
-      assert match.title =~ "Alice"
-      assert DateTime.compare(match.locks_at, DateTime.utc_now()) == :gt
-    end
+    due!(ended)
+    stub(fn conn -> conn |> Plug.Conn.put_status(503) |> Req.Test.json(%{}) end)
+    RiotBettingWorker.tick(@guild)
+    assert %{auto_status: "awaiting_result", state: "open"} = Betting.get_match(match.id)
+  end
 
-    test "is idempotent across ticks (one match per riot game)" do
-      link!("d-alice", "Alice", ["puuid-a"])
-      stub_api([game()])
+  test "manual history resolves privacy-hidden non-watched accounts and late locks cancel" do
+    {_link, account} = watched_account!("subject", "puuid-a", watch: false, privacy: true)
 
-      assert :ok = RiotBettingWorker.tick(@guild)
-      assert :ok = RiotBettingWorker.tick(@guild)
+    {:ok, market} =
+      Betting.open_match(%{
+        guild_id: @guild,
+        title: "manual",
+        created_by: "creator",
+        subject_discord_id: "subject",
+        track_result: true,
+        locks_in_minutes: 0
+      })
 
-      assert length(Betting.list_auto_pending_matches()) == 1
-    end
+    Ddbm.Repo.update_all(
+      from(m in Match, where: m.id == ^market.id),
+      set: [inserted_at: DateTime.add(market.inserted_at, -120, :second)]
+    )
 
-    test "skips games in non-allowlisted queues" do
-      link!("d-alice", "Alice", ["puuid-a"])
-      stub_api([game(%{"queue_id" => 450})])
+    market = Betting.get_match(market.id)
 
-      assert :ok = RiotBettingWorker.tick(@guild)
-      assert Betting.list_auto_pending_matches() == []
-    end
+    started = DateTime.add(market.inserted_at, -60, :second)
 
-    test "skips games with no linked players" do
-      stub_api([game()])
+    detail =
+      match_detail(%{
+        "info" => %{"gameStartTimestamp" => DateTime.to_unix(started, :millisecond)}
+      })
 
-      assert :ok = RiotBettingWorker.tick(@guild)
-      assert Betting.list_auto_pending_matches() == []
-    end
+    stub(fn conn ->
+      case conn.request_path do
+        "/lol/match/v5/matches/by-puuid/puuid-a/ids" -> Req.Test.json(conn, ["NA1_111"])
+        "/lol/match/v5/matches/NA1_111" -> Req.Test.json(conn, detail)
+      end
+    end)
 
-    test "skips games where linked friends are on opposite teams" do
-      link!("d-alice", "Alice", ["puuid-a"])
-      link!("d-bob", "Bob", ["puuid-b"])
+    RiotBettingWorker.tick(@guild)
 
-      players = [
-        %{"puuid" => "puuid-a", "display_name" => "Alice", "champion_id" => 1, "team_id" => 100},
-        %{"puuid" => "puuid-b", "display_name" => "Bob", "champion_id" => 2, "team_id" => 200}
+    assert %{state: "resolved", subject_puuid: "puuid-a", riot_regional_route: "AMERICAS"} =
+             Betting.get_match(market.id)
+
+    refute account.auto_watch
+
+    {:ok, late} =
+      Betting.open_match(%{
+        guild_id: @guild,
+        title: "late",
+        created_by: "other",
+        subject_discord_id: "subject",
+        track_result: true,
+        locks_in_minutes: 0
+      })
+
+    late_start = DateTime.add(late.locks_at, -301, :second)
+
+    Match
+    |> where([m], m.id == ^late.id)
+    |> Ddbm.Repo.update_all(set: [inserted_at: DateTime.add(late_start, 60, :second)])
+
+    MatchCache.clear()
+
+    late_detail =
+      match_detail(%{
+        "metadata" => %{"matchId" => "NA1_222"},
+        "info" => %{
+          "gameId" => 222,
+          "gameStartTimestamp" => DateTime.to_unix(late_start, :millisecond)
+        }
+      })
+
+    stub(fn conn ->
+      if String.ends_with?(conn.request_path, "/ids"),
+        do: Req.Test.json(conn, ["NA1_222"]),
+        else: Req.Test.json(conn, late_detail)
+    end)
+
+    RiotBettingWorker.tick(@guild)
+    assert Betting.get_match(late.id).state == "canceled"
+  end
+
+  test "manual history accepts queues outside the discovery allowlist" do
+    watched_account!("subject", "puuid-a", watch: false)
+
+    {:ok, market} =
+      Betting.open_match(%{
+        guild_id: @guild,
+        title: "manual ARAM",
+        created_by: "creator",
+        subject_discord_id: "subject",
+        track_result: true,
+        locks_in_minutes: 0
+      })
+
+    Ddbm.Repo.update_all(from(m in Match, where: m.id == ^market.id),
+      set: [inserted_at: DateTime.add(market.inserted_at, -120, :second)]
+    )
+
+    market = Betting.get_match(market.id)
+    started = DateTime.add(market.inserted_at, -60, :second)
+
+    detail =
+      match_detail(%{
+        "info" => %{
+          "queueId" => 450,
+          "gameStartTimestamp" => DateTime.to_unix(started, :millisecond)
+        }
+      })
+
+    stub(fn conn ->
+      if String.ends_with?(conn.request_path, "/ids"),
+        do: Req.Test.json(conn, ["NA1_111"]),
+        else: Req.Test.json(conn, detail)
+    end)
+
+    RiotBettingWorker.tick(@guild)
+    assert %{state: "resolved", outcome: "win"} = Betting.get_match(market.id)
+  end
+
+  test "manual search uses the tracked timeout rather than result timeout" do
+    watched_account!("subject", "puuid-a", watch: false)
+
+    {:ok, market} =
+      Betting.open_match(%{
+        guild_id: @guild,
+        title: "long search",
+        created_by: "creator",
+        subject_discord_id: "subject",
+        track_result: true,
+        locks_in_minutes: 0
+      })
+
+    Match
+    |> where([m], m.id == ^market.id)
+    |> Ddbm.Repo.update_all(
+      set: [
+        inserted_at: DateTime.add(market.inserted_at, -60 * 60, :second),
+        next_riot_poll_at: nil
       ]
+    )
 
-      stub_api([game(%{"players" => players})])
-
-      assert :ok = RiotBettingWorker.tick(@guild)
-      assert Betting.list_auto_pending_matches() == []
-    end
-
-    test "same-team friends: subject is the first link by display name" do
-      link!("d-zoe", "Zoe", ["puuid-z"])
-      link!("d-alice", "Alice", ["puuid-a"])
-
-      players = [
-        %{"puuid" => "puuid-z", "display_name" => "Zoe", "champion_id" => 1, "team_id" => 100},
-        %{"puuid" => "puuid-a", "display_name" => "Alice", "champion_id" => 2, "team_id" => 100}
-      ]
-
-      stub_api([game(%{"players" => players})])
-
-      assert :ok = RiotBettingWorker.tick(@guild)
-      assert only_auto_match().subject_discord_id == "d-alice"
-    end
-
-    test "disabled links are ignored" do
-      link = link!("d-alice", "Alice", ["puuid-a"])
-      {:ok, _} = Lolstats.set_enabled(link, false)
-      stub_api([game()])
-
-      assert :ok = RiotBettingWorker.tick(@guild)
-      assert Betting.list_auto_pending_matches() == []
-    end
+    stub(fn conn -> Req.Test.json(conn, []) end)
+    RiotBettingWorker.tick(@guild)
+    assert %{auto_status: "searching", state: "open"} = Betting.get_match(market.id)
   end
 
-  ## End detection
-
-  describe "end detection" do
-    test "marks the match awaiting result once the game leaves a fresh feed" do
-      link!("d-alice", "Alice", ["puuid-a"])
-      stub_api([game()])
-      :ok = RiotBettingWorker.tick(@guild)
-
-      stub_api([])
-      assert :ok = RiotBettingWorker.tick(@guild)
-
-      match = only_auto_match()
-      assert match.auto_status == "awaiting_result"
-      assert match.game_ended_at != nil
-    end
-
-    test "a stale feed does not trigger end detection" do
-      link!("d-alice", "Alice", ["puuid-a"])
-      stub_api([game()])
-      :ok = RiotBettingWorker.tick(@guild)
-
-      stale = DateTime.add(DateTime.utc_now(), -600, :second)
-      stub_api([], updated_at: stale)
-      assert :ok = RiotBettingWorker.tick(@guild)
-
-      assert only_auto_match().auto_status == "watching"
-    end
-
-    test "a null updated_at counts as stale" do
-      link!("d-alice", "Alice", ["puuid-a"])
-      stub_api([game()])
-      :ok = RiotBettingWorker.tick(@guild)
-
-      stub_api([], updated_at: nil)
-      assert :ok = RiotBettingWorker.tick(@guild)
-
-      assert only_auto_match().auto_status == "watching"
-    end
+  test "quota exhaustion defers discovery without preventing due settlement" do
+    watched_account!()
+    for i <- 0..79, do: assert(:ok = RateLimiter.acquire(:discovery, i * 1_001))
+    stub(fn conn -> Req.Test.json(conn, live_game()) end)
+    RiotBettingWorker.tick(@guild)
+    [account] = Riot.accounts_for_subject("subject")
+    assert account.next_poll_at
+    assert Betting.list_auto_pending_matches() == []
   end
 
-  ## Result polling
+  defp due!(match),
+    do:
+      Ddbm.Repo.update_all(from(m in Match, where: m.id == ^match.id),
+        set: [next_riot_poll_at: nil]
+      )
 
-  describe "result polling" do
-    # Opens a match, adds win/lose bets, and flips it to awaiting_result.
-    defp awaiting_match_with_bets do
-      link!("d-alice", "Alice", ["puuid-a"])
-      stub_api([game()])
-      :ok = RiotBettingWorker.tick(@guild)
-
-      match = only_auto_match()
-      {:ok, _} = Betting.place_bet(match, "winner", "win", 100)
-      {:ok, _} = Betting.place_bet(match, "loser", "lose", 100)
-
-      stub_api([])
-      :ok = RiotBettingWorker.tick(@guild)
-      only_auto_match()
-    end
-
-    test "resolves from the result and pays winners" do
-      match = awaiting_match_with_bets()
-      assert match.auto_status == "awaiting_result"
-
-      stub_api([], results: %{"NA1_111" => result()})
-      assert :ok = RiotBettingWorker.tick(@guild)
-
-      resolved = Betting.get_match(match.id)
-      assert resolved.state == "resolved"
-      assert resolved.outcome == "win"
-      assert resolved.resolved_by == "system"
-      refute Betting.pending_confirmation?(resolved)
-
-      # Winner: 500 grant - 100 stake + 200 payout (stake + matched winnings).
-      assert Economy.balance("winner") == 600
-      assert Economy.balance("loser") == 400
-      assert Betting.get_user_bet(match.id, "winner").status == "won"
-      assert Betting.get_user_bet(match.id, "loser").status == "lost"
-    end
-
-    test "a subject loss resolves the match lose" do
-      match = awaiting_match_with_bets()
-
-      loss =
-        result(%{"participants" => [%{"puuid" => "puuid-a", "win" => false, "team_id" => 100}]})
-
-      stub_api([], results: %{"NA1_111" => loss})
-      assert :ok = RiotBettingWorker.tick(@guild)
-
-      resolved = Betting.get_match(match.id)
-      assert resolved.state == "resolved"
-      assert resolved.outcome == "lose"
-    end
-
-    test "a remake cancels the match and refunds bets" do
-      match = awaiting_match_with_bets()
-
-      stub_api([], results: %{"NA1_111" => result(%{"remake" => true})})
-      assert :ok = RiotBettingWorker.tick(@guild)
-
-      assert Betting.get_match(match.id).state == "canceled"
-      assert Economy.balance("winner") == 500
-      assert Economy.balance("loser") == 500
-      assert Betting.get_user_bet(match.id, "winner").status == "refunded"
-    end
-
-    test "a sub-300s game counts as a remake even without the flag" do
-      match = awaiting_match_with_bets()
-
-      stub_api([], results: %{"NA1_111" => result(%{"game_duration_seconds" => 200})})
-      assert :ok = RiotBettingWorker.tick(@guild)
-
-      assert Betting.get_match(match.id).state == "canceled"
-    end
-
-    test "keeps awaiting while the result 404s within the timeout" do
-      match = awaiting_match_with_bets()
-
-      stub_api([])
-      assert :ok = RiotBettingWorker.tick(@guild)
-
-      still = Betting.get_match(match.id)
-      assert still.auto_status == "awaiting_result"
-      assert still.state in ["open", "locked"]
-    end
-
-    test "abandons after the timeout and broadcasts a notice" do
-      match = awaiting_match_with_bets()
-      Betting.subscribe()
-
-      # Backdate the game end past the 45-minute result timeout.
-      overdue =
-        DateTime.utc_now()
-        |> DateTime.add(-46 * 60, :second)
-        |> DateTime.truncate(:second)
-
-      {:ok, _} =
-        Betting.get_match(match.id)
-        |> Match.auto_status_changeset(%{game_ended_at: overdue})
-        |> Repo.update()
-
-      stub_api([])
-      assert :ok = RiotBettingWorker.tick(@guild)
-
-      abandoned = Betting.get_match(match.id)
-      assert abandoned.auto_status == "abandoned"
-      # Still resolvable manually; nothing was paid or refunded.
-      assert abandoned.state in ["open", "locked"]
-      assert Economy.balance("winner") == 400
-
-      assert_receive {:betting_notice, @guild, text}
-      assert text =~ "##{match.id}"
-
-      # Abandoned matches are not re-polled/re-notified on later ticks.
-      assert :ok = RiotBettingWorker.tick(@guild)
-      refute_receive {:betting_notice, _, _}
-    end
-  end
-
-  ## Guards
-
-  describe "perform/1 guards" do
-    test "no-ops when the client is not configured" do
-      prev = Application.get_env(:ddbm, Ddbm.Lolstats.Client, [])
-      Application.put_env(:ddbm, Ddbm.Lolstats.Client, Keyword.delete(prev, :base_url))
-      on_exit(fn -> Application.put_env(:ddbm, Ddbm.Lolstats.Client, prev) end)
-
-      assert :ok = RiotBettingWorker.perform(%Oban.Job{args: %{}})
-    end
-
-    test "no-ops when no betting guild is configured" do
-      Application.put_env(:ddbm, :riot_betting_guild_id, nil)
-      assert :ok = RiotBettingWorker.perform(%Oban.Job{args: %{}})
-    end
-
-    test "a feed error leaves everything untouched" do
-      link!("d-alice", "Alice", ["puuid-a"])
-      stub_api([game()])
-      :ok = RiotBettingWorker.tick(@guild)
-
-      Req.Test.stub(Ddbm.Lolstats.Client, fn conn ->
-        conn |> Plug.Conn.put_status(500) |> Req.Test.json(%{"detail" => "boom"})
-      end)
-
-      assert :ok = RiotBettingWorker.tick(@guild)
-      assert only_auto_match().auto_status == "watching"
-      assert ledger_count("bet_payout") == 0
-    end
+  defp deep_merge(left, right) do
+    Map.merge(left, right, fn _key, a, b ->
+      if is_map(a) and is_map(b), do: deep_merge(a, b), else: b
+    end)
   end
 end

@@ -85,6 +85,26 @@ defmodule Ddbm.Betting do
   @doc "Lists open and locked matches for a guild, newest first."
   def list_active_matches(guild_id), do: list_matches(guild_id, ["open", "locked"])
 
+  @doc "Lists a user's active escrowed bets for open or locked guild matches."
+  def list_user_active_bets(guild_id, user_id) do
+    Bet
+    |> join(:inner, [b], m in assoc(b, :match))
+    |> where([b, m], b.user_id == ^to_string(user_id))
+    |> where([b, m], b.status == "active" and m.guild_id == ^to_string(guild_id))
+    |> where([_b, m], m.state in ["open", "locked"])
+    |> order_by([b, _m], desc: b.inserted_at)
+    |> preload([_b, m], match: {m, :bets})
+    |> Repo.all()
+  end
+
+  @doc "Returns a map of match id to the user's bet for the supplied matches."
+  def user_bets_by_match(user_id, match_ids) when is_list(match_ids) do
+    Bet
+    |> where([b], b.user_id == ^to_string(user_id) and b.match_id in ^match_ids)
+    |> Repo.all()
+    |> Map.new(&{&1.match_id, &1})
+  end
+
   @doc "The most recent open match for a guild (used as the default bet target)."
   def latest_open_match(guild_id) do
     Match
@@ -169,32 +189,76 @@ defmodule Ddbm.Betting do
     if count_active_matches(attrs[:guild_id], created_by) >= Config.max_open_matches_per_creator() do
       {:error, :too_many_open_matches}
     else
-      locks_in = attrs[:locks_in_minutes] || Config.default_locks_in_minutes()
+      with {:ok, tracking} <- tracking_attrs(attrs),
+           {:ok, locks_in} <- match_locks_in(attrs, tracking) do
+        locks_at =
+          DateTime.utc_now()
+          |> DateTime.add(locks_in * 60, :second)
+          |> DateTime.truncate(:second)
 
-      locks_at =
-        DateTime.utc_now()
-        |> DateTime.add(locks_in * 60, :second)
-        |> DateTime.truncate(:second)
-
-      %Match{}
-      |> Match.create_changeset(%{
-        guild_id: to_string(attrs[:guild_id]),
-        title: attrs[:title],
-        subject_discord_id: attrs[:subject_discord_id] && to_string(attrs[:subject_discord_id]),
-        created_by: to_string(created_by),
-        state: "open",
-        locks_at: locks_at
-      })
-      |> Repo.insert()
-      |> tap_ok(fn match -> notify(match.id, match.guild_id) end)
+        %Match{}
+        |> Match.create_changeset(%{
+          guild_id: to_string(attrs[:guild_id]),
+          title: attrs[:title],
+          subject_discord_id: attrs[:subject_discord_id] && to_string(attrs[:subject_discord_id]),
+          created_by: to_string(created_by),
+          state: "open",
+          locks_at: locks_at,
+          auto_status: tracking.auto_status
+        })
+        |> Repo.insert()
+        |> tap_ok(fn match -> notify(match.id, match.guild_id) end)
+      end
     end
+  end
+
+  defp tracking_attrs(%{track_result: true} = attrs) do
+    case {Ddbm.Riot.integration_available?(), attrs[:subject_discord_id]} do
+      {false, _} ->
+        {:error, :riot_unavailable}
+
+      {_, nil} ->
+        {:error, :tracking_requires_subject}
+
+      {_, subject_id} ->
+        case Ddbm.Riot.get_link_by_discord_id(subject_id) do
+          nil ->
+            {:error, :subject_not_linked}
+
+          %{enabled: false} ->
+            {:error, :subject_not_linked}
+
+          link ->
+            if link.accounts == [] do
+              {:error, :subject_has_no_puuids}
+            else
+              {:ok, %{auto_status: "searching", tracked?: true}}
+            end
+        end
+    end
+  end
+
+  defp tracking_attrs(_attrs), do: {:ok, %{auto_status: nil, tracked?: false}}
+
+  defp match_locks_in(attrs, %{tracked?: true}) do
+    locks_in = attrs[:locks_in_minutes] || Config.tracked_lock_deadline_minutes()
+
+    if is_integer(locks_in) and locks_in >= 0 and
+         locks_in <= Config.tracked_lock_deadline_minutes() do
+      {:ok, locks_in}
+    else
+      {:error, :tracked_lock_too_late}
+    end
+  end
+
+  defp match_locks_in(attrs, _tracking) do
+    {:ok, attrs[:locks_in_minutes] || Config.default_locks_in_minutes()}
   end
 
   @doc """
   Opens an auto-betting match for a detected Riot game. Like `open_match/1`
   but with no per-creator cap: `created_by` is `"system"`, `auto` is true, and
-  the riot correlation fields are stored. `locks_at` defaults to now +
-  `Config.auto_match_locks_in_minutes()`.
+  the authoritative Riot start and lock timestamps are stored.
 
   Accepts an atom-keyed map with `:guild_id`, `:title`, `:riot_game_id`,
   optional `:riot_platform_id`, `:riot_match_id`, `:subject_discord_id`, and
@@ -204,14 +268,7 @@ defmodule Ddbm.Betting do
   `riot_game_id` already exists (the partial unique index makes the worker
   idempotent across ticks).
   """
-  def open_auto_match(attrs) do
-    locks_in = attrs[:locks_in_minutes] || Config.auto_match_locks_in_minutes()
-
-    locks_at =
-      DateTime.utc_now()
-      |> DateTime.add(locks_in * 60, :second)
-      |> DateTime.truncate(:second)
-
+  def open_auto_match(%{locks_at: %DateTime{} = locks_at} = attrs) do
     %Match{}
     |> Match.create_changeset(%{
       guild_id: to_string(attrs[:guild_id]),
@@ -224,6 +281,13 @@ defmodule Ddbm.Betting do
       riot_game_id: to_string(attrs[:riot_game_id]),
       riot_platform_id: attrs[:riot_platform_id],
       riot_match_id: attrs[:riot_match_id],
+      subject_puuid: attrs[:subject_puuid],
+      riot_regional_route: attrs[:riot_regional_route],
+      game_started_at: attrs[:game_started_at],
+      next_riot_poll_at:
+        DateTime.utc_now()
+        |> DateTime.truncate(:second)
+        |> DateTime.add(Ddbm.Riot.Config.tracking_poll_seconds(), :second),
       auto_status: "watching"
     })
     |> Repo.insert()
@@ -240,6 +304,8 @@ defmodule Ddbm.Betting do
         end
     end
   end
+
+  def open_auto_match(_attrs), do: {:error, :missing_authoritative_lock}
 
   defp riot_game_conflict?(%Ecto.Changeset{errors: errors}) do
     Enum.any?(errors, fn {field, {_msg, opts}} ->
@@ -267,6 +333,121 @@ defmodule Ddbm.Betting do
     |> order_by([m], asc: m.inserted_at)
     |> Repo.all()
     |> Repo.preload(:bets)
+  end
+
+  @doc "Lists due Riot tracking/result work in priority order."
+  def list_due_riot_matches(status, now \\ DateTime.utc_now()) do
+    Match
+    |> where([m], m.auto_status == ^status and m.state in ["open", "locked"])
+    |> where([m], is_nil(m.next_riot_poll_at) or m.next_riot_poll_at <= ^now)
+    |> order_by([m], asc_nulls_first: m.next_riot_poll_at, asc: m.id)
+    |> Repo.all()
+    |> Repo.preload(:bets)
+  end
+
+  @doc "Records a Riot poll and schedules the next attempt without sleeping."
+  def schedule_riot_poll(%Match{} = match, seconds) do
+    now = DateTime.utc_now() |> DateTime.truncate(:second)
+
+    match
+    |> Match.auto_status_changeset(%{
+      last_riot_poll_at: now,
+      next_riot_poll_at: DateTime.add(now, seconds, :second)
+    })
+    |> Repo.update()
+  end
+
+  @doc "Records a successful spectator check and clears consecutive misses."
+  def record_riot_tracking_success(%Match{} = match) do
+    now = DateTime.utc_now() |> DateTime.truncate(:second)
+
+    match
+    |> Match.auto_status_changeset(%{
+      riot_tracking_misses: 0,
+      last_riot_poll_at: now,
+      next_riot_poll_at: DateTime.add(now, Ddbm.Riot.Config.tracking_poll_seconds(), :second)
+    })
+    |> Repo.update()
+  end
+
+  @doc "Records one conclusive spectator miss and schedules confirmation."
+  def record_riot_tracking_miss(%Match{} = match) do
+    current = Repo.get!(Match, match.id)
+    now = DateTime.utc_now() |> DateTime.truncate(:second)
+
+    current
+    |> Match.auto_status_changeset(%{
+      riot_tracking_misses: current.riot_tracking_misses + 1,
+      last_riot_poll_at: now,
+      next_riot_poll_at: DateTime.add(now, Ddbm.Riot.Config.tracking_poll_seconds(), :second)
+    })
+    |> Repo.update()
+  end
+
+  @doc "Lists every auto-resolvable match awaiting a Riot result."
+  def list_result_pending_matches do
+    Match
+    |> where([m], m.auto_status == "awaiting_result")
+    |> where([m], m.state in ["open", "locked"])
+    |> order_by([m], asc: m.inserted_at)
+    |> Repo.all()
+    |> Repo.preload(:bets)
+  end
+
+  @doc "Lists manually opened tracked matches still searching for their Riot result."
+  def list_searching_matches do
+    Match
+    |> where([m], m.auto == false and m.auto_status == "searching")
+    |> where([m], m.state in ["open", "locked"])
+    |> order_by([m], asc: m.inserted_at)
+    |> Repo.all()
+    |> Repo.preload(:bets)
+  end
+
+  @doc """
+  Attaches a finished Riot game to a manually tracked match and transitions it
+  from `searching` to `awaiting_result`. The update is guarded by current match
+  state and the unique Riot-game index.
+  """
+  def attach_riot_match(%Match{} = match, attrs) do
+    Repo.transaction(fn ->
+      current = Repo.get!(Match, match.id)
+
+      if current.state not in ["open", "locked"] or current.auto_status != "searching" do
+        Repo.rollback(:not_searching)
+      end
+
+      changes = %{
+        riot_game_id: to_string(attrs[:riot_game_id]),
+        riot_platform_id: attrs[:riot_platform_id],
+        riot_match_id: attrs[:riot_match_id],
+        subject_puuid: attrs[:subject_puuid],
+        riot_regional_route: attrs[:riot_regional_route],
+        game_started_at: attrs[:game_started_at],
+        game_ended_at: attrs[:game_ended_at],
+        next_riot_poll_at:
+          DateTime.utc_now() |> DateTime.add(120, :second) |> DateTime.truncate(:second),
+        auto_status: "awaiting_result"
+      }
+
+      case current |> Match.riot_correlation_changeset(changes) |> Repo.update() do
+        {:ok, updated} ->
+          updated
+
+        {:error, changeset} ->
+          if riot_game_conflict?(changeset),
+            do: Repo.rollback(:duplicate_game),
+            else: Repo.rollback(changeset)
+      end
+    end)
+    |> case do
+      {:ok, updated} ->
+        notify(updated.id, updated.guild_id)
+        {:ok, updated}
+
+      {:error, reason} ->
+        {:error, reason}
+    end
   end
 
   @doc """
@@ -714,6 +895,20 @@ defmodule Ddbm.Betting do
         pool_draw: pool_draw,
         minted: minted
       }
+    end
+  end
+
+  @doc """
+  Estimates the selected bet's return if its side wins using the current match
+  pools. The value is pari-mutuel and can change as later bets are placed.
+  """
+  def potential_payout(%Match{} = match, %Bet{} = bet) do
+    match = Repo.preload(match, :bets)
+    payouts = compute_payouts(match.bets, bet.side, Economy.pool_balance(match.guild_id))
+
+    case Enum.find(payouts.winners, &(&1.bet.id == bet.id)) do
+      nil -> %{stake: bet.amount, winnings: 0, total: bet.amount}
+      winner -> %{stake: bet.amount, winnings: winner.winnings, total: winner.total}
     end
   end
 

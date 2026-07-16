@@ -29,7 +29,7 @@ New context modules and schemas go in `ddbm`; both other apps depend on it and m
 
 Secrets load from `.env` at the repo root via **dotenvy** in `config/runtime.exs` (dev/test only). In prod the container reads real env vars, injected from sops-encrypted secrets in `~/homelab` (see Deploy below). Gotcha: dotenvy crashes on any line without `=` — a malformed `.env` prevents the app from booting at all.
 
-Required variables: `DISCORD_TOKEN`, `DISCORD_APP_ID`, `DISCORD_GUILD_ID`, `DISCORD_BOT_CHANNEL`, `DISCORD_OAUTH_CLIENT_ID`, `DISCORD_OAUTH_CLIENT_SECRET`, `SECRET_KEY_BASE`, `ADMIN_DISCORD_IDS`; prod also needs `DATABASE_PATH`. Betting adds `DISCORD_BETTING_CHANNEL`, `LOLSTATS_API_URL`, and (optional) `RIOT_BETTING_QUEUES`.
+Required variables: `DISCORD_TOKEN`, `DISCORD_APP_ID`, `DISCORD_GUILD_ID`, `DISCORD_BOT_CHANNEL`, `DISCORD_OAUTH_CLIENT_ID`, `DISCORD_OAUTH_CLIENT_SECRET`, `SECRET_KEY_BASE`, `ADMIN_DISCORD_IDS`; prod also needs `DATABASE_PATH`. Betting adds `DISCORD_BETTING_CHANNEL`, `RIOT_API_KEY`, and optional `RIOT_BETTING_QUEUES` / `RIOT_AUTO_WATCH_LIMIT`.
 
 The bot connects to the real guild whenever `DISCORD_TOKEN` is set (`config :ddbm_discord, start_bot` in `runtime.exs`) — including from `mix phx.server` in dev. Be deliberate about anything that sends messages to the guild.
 

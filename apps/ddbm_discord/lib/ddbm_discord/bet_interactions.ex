@@ -9,7 +9,7 @@ defmodule DdbmDiscord.BetInteractions do
   """
 
   require Logger
-  alias Ddbm.Betting
+  alias Ddbm.{Betting, Economy}
   alias DdbmDiscord.Commands.Bet
   alias DdbmDiscord.MatchEmbed
   alias DdbmDiscord.Helpers.Interaction, as: Helper
@@ -21,7 +21,14 @@ defmodule DdbmDiscord.BetInteractions do
     case String.split(rest, ":") do
       [match_id, side] when side in ["win", "lose"] ->
         # Respond with the amount modal (type 9).
-        DiscordApi.create_interaction_response(interaction, MatchEmbed.amount_modal(match_id, side))
+        user_id = to_string(interaction.member.user_id)
+        Economy.ensure_starting_grant(user_id)
+        balance = Economy.balance(user_id)
+
+        DiscordApi.create_interaction_response(
+          interaction,
+          MatchEmbed.amount_modal(match_id, side, balance)
+        )
 
       _ ->
         Helper.reply_ephemeral(interaction, "Unknown button.")

@@ -2,16 +2,21 @@ defmodule DdbmWeb.AdminRiotLinksLiveTest do
   use DdbmWeb.ConnCase, async: false
 
   import Phoenix.LiveViewTest
-
-  alias Ddbm.Accounts
-  alias Ddbm.Lolstats
+  alias Ddbm.{Accounts, Discord, Riot}
+  alias Ddbm.Riot.Client
 
   @admin_id "admin-user-1"
 
   setup %{conn: conn} do
-    prev = Application.get_env(:ddbm_web, :admin_discord_ids)
+    previous_admins = Application.get_env(:ddbm_web, :admin_discord_ids)
+    previous_guild = Application.get_env(:ddbm_discord, :guild_id)
     Application.put_env(:ddbm_web, :admin_discord_ids, @admin_id)
-    on_exit(fn -> Application.put_env(:ddbm_web, :admin_discord_ids, prev) end)
+    Application.put_env(:ddbm_discord, :guild_id, "test-guild")
+
+    on_exit(fn ->
+      Application.put_env(:ddbm_web, :admin_discord_ids, previous_admins)
+      Application.put_env(:ddbm_discord, :guild_id, previous_guild)
+    end)
 
     {:ok, user} =
       Accounts.create_or_update_user_from_discord(%{
@@ -19,51 +24,138 @@ defmodule DdbmWeb.AdminRiotLinksLiveTest do
         discord_username: "admin"
       })
 
-    conn =
-      conn
-      |> Plug.Test.init_test_session(%{})
-      |> Plug.Conn.put_session("user_id", user.id)
+    conn = conn |> Plug.Test.init_test_session(%{}) |> Plug.Conn.put_session("user_id", user.id)
 
-    %{conn: conn, user: user}
+    {:ok, member} =
+      Discord.upsert_member(%{
+        discord_id: "123",
+        username: "alice-discord",
+        display_name: "Alice Discord",
+        discriminator: "0",
+        guild_id: "test-guild"
+      })
+
+    %{conn: conn, member: member}
   end
 
-  test "an admin can add a link through the form", %{conn: conn} do
-    {:ok, view, _html} = live(conn, ~p"/admin/riot-links")
+  test "admin verifies and creates an account with canonical Riot ID", %{conn: conn} do
+    Req.Test.stub(Client, fn conn ->
+      Req.Test.json(conn, %{"puuid" => "p1", "gameName" => "Alice", "tagLine" => "NA1"})
+    end)
+
+    {:ok, view, _} = live(conn, ~p"/admin/riot-links")
+    select_member(view)
 
     view
-    |> form("#riot-link-form", link: %{discord_user_id: "123", display_name: "Alice"})
+    |> form("#riot-link-form",
+      link: %{display_name: "Alice Bets", game_name: "alice", tag_line: "na1", platform_id: "NA1"}
+    )
     |> render_submit()
 
-    assert [link] = Lolstats.list_links()
+    [link] = Riot.list_links()
     assert link.discord_user_id == "123"
-    assert link.display_name == "Alice"
+    assert [%{puuid: "p1", game_name: "Alice", tag_line: "NA1"}] = link.accounts
+    assert has_element?(view, "#riot-account-#{hd(link.accounts).id}")
+  end
+
+  test "privacy turns watch off and hidden accounts reject watch", %{conn: conn} do
+    {link, account} = account!()
+    {:ok, view, _} = live(conn, ~p"/admin/riot-links")
+    view |> element("#watch-account-#{account.id}") |> render_click()
+    assert Riot.get_account!(account.id).auto_watch
+    view |> element("#privacy-account-#{account.id}") |> render_click()
+    hidden = Riot.get_account!(account.id)
+    assert hidden.privacy_hidden
+    refute hidden.auto_watch
+    view |> element("#watch-account-#{account.id}") |> render_click()
+    refute Riot.get_account!(account.id).auto_watch
     assert has_element?(view, "#riot-link-#{link.id}")
   end
 
-  test "toggle and delete manage the link", %{conn: conn} do
-    {:ok, link} = Lolstats.upsert_link(%{discord_user_id: "123", display_name: "Alice"})
-    {:ok, view, _html} = live(conn, ~p"/admin/riot-links")
+  test "migrated PUUID-only accounts can refresh", %{conn: conn} do
+    {_link, account} = account!(game_name: nil, tag_line: nil)
 
-    view |> element("#toggle-link-#{link.id}") |> render_click()
-    refute Lolstats.get_link!(link.id).enabled
+    Req.Test.stub(Client, fn conn ->
+      Req.Test.json(conn, %{"puuid" => "p1", "gameName" => "Canonical", "tagLine" => "TAG"})
+    end)
 
-    view |> element("#delete-link-#{link.id}") |> render_click()
-    assert Lolstats.list_links() == []
-    assert has_element?(view, "#no-riot-links")
+    {:ok, view, _} = live(conn, ~p"/admin/riot-links")
+    view |> element("#refresh-account-#{account.id}") |> render_click()
+    assert %{game_name: "Canonical", tag_line: "TAG"} = Riot.get_account!(account.id)
   end
 
-  test "a non-admin is redirected away", %{conn: conn} do
+  test "admin can correct a migrated account platform", %{conn: conn} do
+    {_link, account} = account!()
+    {:ok, view, _} = live(conn, ~p"/admin/riot-links")
+
+    view
+    |> form("#platform-form-account-#{account.id}", %{platform_id: "EUW1"})
+    |> render_change()
+
+    assert %{platform_id: "EUW1", regional_route: "EUROPE"} = Riot.get_account!(account.id)
+  end
+
+  test "watch cap is shown and link enablement cannot exceed it", %{conn: conn} do
+    previous = Application.get_env(:ddbm, :riot_auto_watch_limit)
+    Application.put_env(:ddbm, :riot_auto_watch_limit, 1)
+    on_exit(fn -> Application.put_env(:ddbm, :riot_auto_watch_limit, previous) end)
+    {_link, account} = account!()
+    {:ok, _} = Riot.set_auto_watch(account, true)
+
+    {:ok, second} =
+      Riot.upsert_link(%{discord_user_id: "456", display_name: "Second", enabled: false})
+
+    {:ok, _} =
+      Riot.create_account(second, %{
+        puuid: "p2",
+        platform_id: "NA1",
+        regional_route: "AMERICAS",
+        auto_watch: true
+      })
+
+    {:ok, view, _} = live(conn, ~p"/admin/riot-links")
+    assert has_element?(view, "#riot-watch-budget", "1 / 1")
+    view |> element("#toggle-link-#{second.id}") |> render_click()
+    refute Riot.get_link!(second.id).enabled
+  end
+
+  test "delete account and link controls cascade", %{conn: conn} do
+    {link, account} = account!()
+    {:ok, view, _} = live(conn, ~p"/admin/riot-links")
+    view |> element("#delete-account-#{account.id}") |> render_click()
+    assert Riot.get_link!(link.id).accounts == []
+    view |> element("#delete-link-#{link.id}") |> render_click()
+    assert Riot.list_links() == []
+  end
+
+  test "non-admin redirects", %{conn: conn} do
     {:ok, other} =
       Accounts.create_or_update_user_from_discord(%{
         discord_id: "not-admin",
-        discord_username: "pleb"
+        discord_username: "other"
       })
 
-    conn =
-      conn
-      |> Plug.Test.init_test_session(%{})
-      |> Plug.Conn.put_session("user_id", other.id)
-
+    conn = conn |> Plug.Test.init_test_session(%{}) |> Plug.Conn.put_session("user_id", other.id)
     assert {:error, {:live_redirect, %{to: "/dashboard"}}} = live(conn, ~p"/admin/riot-links")
+  end
+
+  defp select_member(view) do
+    view |> form("#riot-member-search-form", query: "Ali") |> render_change()
+    view |> element("#select-riot-member-123") |> render_click()
+  end
+
+  defp account!(opts \\ []) do
+    {:ok, link} = Riot.upsert_link(%{discord_user_id: "123", display_name: "Alice Bets"})
+
+    {:ok, account} =
+      Riot.create_account(link, %{
+        puuid: "p1",
+        game_name: Keyword.get(opts, :game_name, "Alice"),
+        tag_line: Keyword.get(opts, :tag_line, "NA1"),
+        platform_id: "NA1",
+        regional_route: "AMERICAS"
+      })
+
+    {link, account}
   end
 end

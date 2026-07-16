@@ -188,6 +188,14 @@ defmodule DdbmWeb.BettingLive do
         <% end %>
         by {@match.creator_name}
       </p>
+      <div
+        :if={@match.your_bet}
+        id={"your-bet-#{@match.your_bet.id}"}
+        class="mb-3 rounded-lg border border-primary/30 bg-primary/10 px-3 py-2 text-sm"
+      >
+        <span class="font-semibold">Your bet:</span>
+        {@match.your_bet.amount} on {String.upcase(@match.your_bet.side)} · estimated {@match.your_bet.estimated_total} total if it wins
+      </div>
       <div class="grid grid-cols-2 gap-3">
         <div class="p-3 rounded-lg bg-success/10">
           <div class="text-xs font-medium text-success uppercase">✅ Win — {@match.win_total}</div>
@@ -229,6 +237,7 @@ defmodule DdbmWeb.BettingLive do
 
     active = Betting.list_active_matches(guild_id)
     history = Betting.list_matches(guild_id, ["resolved", "canceled"])
+    user_bets = Betting.user_bets_by_match(user_id, Enum.map(active, & &1.id))
 
     open_matches =
       active
@@ -246,13 +255,29 @@ defmodule DdbmWeb.BettingLive do
       :bet_form,
       to_form(%{"match_id" => default_match_id, "side" => "win", "amount" => ""}, as: :bet)
     )
-    |> stream(:matches, Enum.map(active, &decorate(&1, guild_id)), reset: true)
-    |> stream(:history, Enum.map(history, &decorate(&1, guild_id)), reset: true)
+    |> stream(
+      :matches,
+      Enum.map(active, &decorate(&1, guild_id, Map.get(user_bets, &1.id))),
+      reset: true
+    )
+    |> stream(:history, Enum.map(history, &decorate(&1, guild_id, nil)), reset: true)
   end
 
-  defp decorate(match, guild_id) do
+  defp decorate(match, guild_id, user_bet) do
     bets = match.bets || []
     {win_bets, lose_bets} = Enum.split_with(bets, &(&1.side == "win"))
+
+    your_bet =
+      if user_bet do
+        estimate = Betting.potential_payout(match, user_bet)
+
+        %{
+          id: user_bet.id,
+          side: user_bet.side,
+          amount: user_bet.amount,
+          estimated_total: estimate.total
+        }
+      end
 
     %{
       id: match.id,
@@ -263,6 +288,7 @@ defmodule DdbmWeb.BettingLive do
       lose_total: sum_amounts(lose_bets),
       win_names: names(win_bets, guild_id),
       lose_names: names(lose_bets, guild_id),
+      your_bet: your_bet,
       status_label: status_label(match),
       status_class: status_class(match)
     }

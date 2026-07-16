@@ -2,32 +2,15 @@ defmodule DdbmWeb.AdminRoleMenusLive do
   use DdbmWeb, :live_view
 
   alias Ddbm.RoleMenus
+  alias DdbmWeb.AdminAccess
 
   @impl true
   def mount(_params, _session, socket) do
-    current_user = socket.assigns.current_user
-
-    cond do
-      # Not logged in at all
-      is_nil(current_user) ->
-        socket =
-          socket
-          |> put_flash(:error, "You must be logged in to access the admin panel.")
-          |> push_navigate(to: ~p"/")
-
+    case AdminAccess.require_admin(socket) do
+      {:error, socket} ->
         {:ok, socket}
 
-      # Logged in but not authorized
-      not Ddbm.Admin.admin?(current_user.discord_id) ->
-        socket =
-          socket
-          |> put_flash(:error, "You are not authorized to access the admin panel.")
-          |> push_navigate(to: ~p"/dashboard")
-
-        {:ok, socket}
-
-      # Authorized admin
-      true ->
+      {:ok, socket} ->
         socket =
           socket
           |> assign(:page_title, "Admin - Role Menus")

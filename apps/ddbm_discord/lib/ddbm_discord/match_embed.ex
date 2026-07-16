@@ -51,8 +51,12 @@ defmodule DdbmDiscord.MatchEmbed do
     else
       [
         ActionRow.action_row([
-          Button.interaction_button("Bet WIN", "bet:#{match.id}:win", style: ButtonStyle.success()),
-          Button.interaction_button("Bet LOSE", "bet:#{match.id}:lose", style: ButtonStyle.danger())
+          Button.interaction_button("Bet WIN", "bet:#{match.id}:win",
+            style: ButtonStyle.success()
+          ),
+          Button.interaction_button("Bet LOSE", "bet:#{match.id}:lose",
+            style: ButtonStyle.danger()
+          )
         ])
       ]
     end
@@ -73,8 +77,11 @@ defmodule DdbmDiscord.MatchEmbed do
   end
 
   @doc "Builds the modal shown after a Bet WIN/LOSE button click."
-  def amount_modal(match_id, side) do
+  def amount_modal(match_id, side, balance \\ nil) do
     side_label = if side == "win", do: "WIN", else: "LOSE"
+
+    placeholder =
+      if is_integer(balance), do: "Available balance: #{balance}", else: "e.g. 100"
 
     %{
       type: 9,
@@ -85,7 +92,7 @@ defmodule DdbmDiscord.MatchEmbed do
           ActionRow.action_row(
             TextInput.text_input("Amount (coins)", @amount_input_id,
               style: TextInputStyle.short(),
-              placeholder: "e.g. 100",
+              placeholder: placeholder,
               required: true
             )
           )
@@ -117,10 +124,15 @@ defmodule DdbmDiscord.MatchEmbed do
   end
 
   defp status_line(%Match{state: "open"} = match) do
-    if Betting.locked?(match) do
-      "🔒 Betting closed (awaiting lock)"
-    else
-      "🟢 Open — locks <t:#{unix(match.locks_at)}:R>"
+    cond do
+      Betting.locked?(match) ->
+        "🔒 Betting closed (awaiting lock)"
+
+      match.auto_status == "searching" ->
+        "🔎 Watching match history for the result — bets lock <t:#{unix(match.locks_at)}:R>"
+
+      true ->
+        "🟢 Open — locks <t:#{unix(match.locks_at)}:R>"
     end
   end
 
@@ -131,6 +143,9 @@ defmodule DdbmDiscord.MatchEmbed do
 
       match.auto_status == "awaiting_result" ->
         "⏳ Game ended — awaiting result"
+
+      match.auto_status == "searching" ->
+        "🔎 Watching match history for the result"
 
       match.auto_status == "abandoned" ->
         "⚠️ No result arrived — resolve manually"

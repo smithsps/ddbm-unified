@@ -22,6 +22,8 @@ defmodule Ddbm.Economy.LedgerEntry do
     field :amount, :integer
     field :reason, :string
     field :ref_id, :string
+    field :actor_id, :string
+    field :note, :string
 
     timestamps(type: :utc_datetime, updated_at: false)
   end
@@ -32,10 +34,11 @@ defmodule Ddbm.Economy.LedgerEntry do
   @doc false
   def changeset(entry, attrs) do
     entry
-    |> cast(attrs, [:user_id, :amount, :reason, :ref_id])
+    |> cast(attrs, [:user_id, :amount, :reason, :ref_id, :actor_id, :note])
     |> validate_required([:user_id, :amount, :reason])
     |> validate_inclusion(:reason, @reasons)
     |> validate_amount_nonzero()
+    |> validate_length(:note, max: 500)
     |> unique_constraint([:user_id, :reason, :ref_id],
       name: :ledger_entries_user_id_reason_ref_id_index
     )

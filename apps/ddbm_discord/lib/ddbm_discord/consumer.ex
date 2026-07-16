@@ -6,7 +6,7 @@ defmodule DdbmDiscord.Consumer do
   use Nostrum.Consumer
   require Logger
 
-  alias DdbmDiscord.Commands.{Give, Token, TokenAdmin, Register, Unregister, Balance, Daily, Bet}
+  alias DdbmDiscord.Commands.{Give, Token, Register, Unregister, Balance, Daily, Bet}
   alias DdbmDiscord.{BetInteractions, RoleMenuInteractions}
   alias Ddbm.Discord
 
@@ -78,10 +78,6 @@ defmodule DdbmDiscord.Consumer do
 
   defp handle_command(%{data: %{name: "token"}} = interaction) do
     Token.execute(interaction)
-  end
-
-  defp handle_command(%{data: %{name: "token-admin"}} = interaction) do
-    TokenAdmin.execute(interaction)
   end
 
   defp handle_command(%{data: %{name: "register"}} = interaction) do

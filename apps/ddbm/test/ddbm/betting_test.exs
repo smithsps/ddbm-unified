@@ -5,6 +5,7 @@ defmodule Ddbm.BettingTest do
   alias Ddbm.Betting.Bet
   alias Ddbm.Economy
   alias Ddbm.Economy.LedgerEntry
+  alias Ddbm.Riot
 
   @guild "g1"
 
@@ -15,7 +16,8 @@ defmodule Ddbm.BettingTest do
         title: Keyword.get(opts, :title, "Will they win?"),
         created_by: creator,
         subject_discord_id: Keyword.get(opts, :subject),
-        locks_in_minutes: Keyword.get(opts, :locks_in_minutes)
+        locks_in_minutes: Keyword.get(opts, :locks_in_minutes),
+        track_result: Keyword.get(opts, :track_result, false)
       })
 
     match
@@ -23,6 +25,16 @@ defmodule Ddbm.BettingTest do
 
   defp ledger_count(reason) do
     LedgerEntry |> where([e], e.reason == ^reason) |> Repo.aggregate(:count)
+  end
+
+  defp riot_link!(discord_id, display_name, puuid \\ nil) do
+    {:ok, link} = Riot.upsert_link(%{discord_user_id: discord_id, display_name: display_name})
+
+    if puuid,
+      do:
+        Riot.create_account(link, %{puuid: puuid, platform_id: "NA1", regional_route: "AMERICAS"})
+
+    link
   end
 
   describe "open_match/1" do
@@ -41,6 +53,79 @@ defmodule Ddbm.BettingTest do
 
       # A different creator is unaffected.
       assert %{state: "open"} = open_match("other")
+    end
+
+    test "tracked matches require a linked subject with synced puuids" do
+      attrs = %{guild_id: @guild, title: "tracked", created_by: "creator", track_result: true}
+      assert {:error, :tracking_requires_subject} = Betting.open_match(attrs)
+
+      assert {:error, :subject_not_linked} =
+               Betting.open_match(Map.put(attrs, :subject_discord_id, "subject"))
+
+      riot_link!("subject", "Subject")
+
+      assert {:error, :subject_has_no_puuids} =
+               Betting.open_match(Map.put(attrs, :subject_discord_id, "subject"))
+
+      link = Riot.get_link_by_discord_id("subject")
+
+      {:ok, _} =
+        Riot.create_account(link, %{
+          puuid: "puuid-subject",
+          platform_id: "NA1",
+          regional_route: "AMERICAS"
+        })
+
+      assert {:ok, %{auto: false, auto_status: "searching"} = tracked} =
+               Betting.open_match(Map.put(attrs, :subject_discord_id, "subject"))
+
+      assert DateTime.diff(tracked.locks_at, tracked.inserted_at, :second) in 299..301
+
+      assert {:error, :tracked_lock_too_late} =
+               attrs
+               |> Map.put(:subject_discord_id, "subject")
+               |> Map.put(:locks_in_minutes, 6)
+               |> Betting.open_match()
+    end
+  end
+
+  describe "tracked Riot correlation" do
+    setup do
+      riot_link!("subject", "Subject", "puuid-subject")
+
+      %{match: open_match("creator", subject: "subject", track_result: true)}
+    end
+
+    test "attach_riot_match transitions searching to awaiting_result", %{match: match} do
+      assert {:ok, attached} =
+               Betting.attach_riot_match(match, %{
+                 riot_game_id: "123",
+                 riot_platform_id: "NA1",
+                 riot_match_id: "NA1_123",
+                 riot_regional_route: "AMERICAS",
+                 subject_puuid: "puuid-subject",
+                 game_started_at: DateTime.add(DateTime.utc_now(), -600, :second),
+                 game_ended_at: DateTime.utc_now()
+               })
+
+      assert attached.auto_status == "awaiting_result"
+      assert attached.riot_match_id == "NA1_123"
+      assert attached.game_ended_at
+    end
+
+    test "duplicate Riot games are rejected", %{match: match} do
+      _existing = open_auto("123")
+
+      assert {:error, :duplicate_game} =
+               Betting.attach_riot_match(match, %{
+                 riot_game_id: "123",
+                 riot_platform_id: "NA1",
+                 riot_match_id: "NA1_123",
+                 riot_regional_route: "AMERICAS",
+                 subject_puuid: "puuid-subject",
+                 game_started_at: DateTime.add(DateTime.utc_now(), -600, :second),
+                 game_ended_at: DateTime.utc_now()
+               })
     end
   end
 
@@ -109,6 +194,44 @@ defmodule Ddbm.BettingTest do
       assert {:error, :insufficient_balance} = Betting.place_bet(match, "poor", "win", 100)
       assert Betting.get_user_bet(match.id, "poor") == nil
       assert Economy.balance("poor") == 40
+    end
+  end
+
+  describe "user bet visibility" do
+    test "lists only active bets on open or locked matches" do
+      open = open_match("creator-a")
+      resolved = open_match("creator-b")
+      canceled = open_match("creator-c")
+
+      {:ok, open_bet} = Betting.place_bet(open, "alice", "win", 50)
+      {:ok, _} = Betting.place_bet(resolved, "alice", "win", 50)
+      {:ok, _} = Betting.place_bet(canceled, "alice", "win", 50)
+      {:ok, :resolved, _} = Betting.resolve_match(resolved, "win", "creator-b")
+      {:ok, _} = Betting.cancel_match(canceled, "creator-c")
+
+      assert [listed] = Betting.list_user_active_bets(@guild, "alice")
+      assert listed.id == open_bet.id
+      assert listed.match.id == open.id
+      assert Ecto.assoc_loaded?(listed.match.bets)
+    end
+
+    test "potential payout uses the same pool-aware payout computation" do
+      match = open_match("creator")
+      {:ok, alice} = Betting.place_bet(match, "alice", "win", 100)
+      {:ok, _bob} = Betting.place_bet(match, "bob", "lose", 100)
+      match = Betting.get_match!(match.id)
+
+      expected =
+        match.bets
+        |> Betting.compute_payouts("win", Economy.pool_balance(@guild))
+        |> Map.fetch!(:winners)
+        |> Enum.find(&(&1.bet.id == alice.id))
+
+      assert Betting.potential_payout(match, alice) == %{
+               stake: 100,
+               winnings: expected.winnings,
+               total: expected.total
+             }
     end
   end
 
@@ -275,7 +398,11 @@ defmodule Ddbm.BettingTest do
           subject_discord_id: Keyword.get(opts, :subject, "subject-1"),
           riot_game_id: riot_game_id,
           riot_platform_id: "NA1",
-          riot_match_id: "NA1_#{riot_game_id}"
+          riot_match_id: "NA1_#{riot_game_id}",
+          riot_regional_route: "AMERICAS",
+          subject_puuid: "puuid-subject",
+          game_started_at: DateTime.utc_now(),
+          locks_at: DateTime.add(DateTime.utc_now(), 300, :second)
         })
 
       match
@@ -301,7 +428,8 @@ defmodule Ddbm.BettingTest do
                Betting.open_auto_match(%{
                  guild_id: @guild,
                  title: "dupe",
-                 riot_game_id: "g-1"
+                 riot_game_id: "g-1",
+                 locks_at: DateTime.add(DateTime.utc_now(), 300, :second)
                })
     end
 

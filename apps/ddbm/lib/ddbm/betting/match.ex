@@ -13,7 +13,7 @@ defmodule Ddbm.Betting.Match do
 
   @states ~w(open locked resolved canceled)
   @outcomes ~w(win lose)
-  @auto_statuses ~w(watching awaiting_result abandoned)
+  @auto_statuses ~w(searching watching awaiting_result abandoned)
 
   @type t :: %__MODULE__{}
 
@@ -35,7 +35,13 @@ defmodule Ddbm.Betting.Match do
     field :riot_game_id, :string
     field :riot_platform_id, :string
     field :riot_match_id, :string
+    field :subject_puuid, :string
+    field :riot_regional_route, :string
+    field :game_started_at, :utc_datetime
     field :game_ended_at, :utc_datetime
+    field :next_riot_poll_at, :utc_datetime
+    field :last_riot_poll_at, :utc_datetime
+    field :riot_tracking_misses, :integer, default: 0
     field :auto_status, :string
 
     has_many :bets, Ddbm.Betting.Bet
@@ -61,6 +67,10 @@ defmodule Ddbm.Betting.Match do
       :riot_game_id,
       :riot_platform_id,
       :riot_match_id,
+      :subject_puuid,
+      :riot_regional_route,
+      :game_started_at,
+      :next_riot_poll_at,
       :auto_status
     ])
     |> validate_required([:guild_id, :title, :created_by, :state, :locks_at])
@@ -72,8 +82,42 @@ defmodule Ddbm.Betting.Match do
   @doc false
   def auto_status_changeset(match, attrs) do
     match
-    |> cast(attrs, [:auto_status, :game_ended_at])
+    |> cast(attrs, [
+      :auto_status,
+      :game_ended_at,
+      :next_riot_poll_at,
+      :last_riot_poll_at,
+      :riot_tracking_misses
+    ])
     |> validate_inclusion(:auto_status, @auto_statuses)
+  end
+
+  @doc false
+  def riot_correlation_changeset(match, attrs) do
+    match
+    |> cast(attrs, [
+      :riot_game_id,
+      :riot_platform_id,
+      :riot_match_id,
+      :subject_puuid,
+      :riot_regional_route,
+      :game_started_at,
+      :game_ended_at,
+      :next_riot_poll_at,
+      :last_riot_poll_at,
+      :auto_status
+    ])
+    |> validate_required([
+      :riot_game_id,
+      :riot_platform_id,
+      :riot_match_id,
+      :subject_puuid,
+      :riot_regional_route,
+      :game_ended_at,
+      :auto_status
+    ])
+    |> validate_inclusion(:auto_status, @auto_statuses)
+    |> unique_constraint(:riot_game_id, name: :matches_riot_game_id_index)
   end
 
   @doc false

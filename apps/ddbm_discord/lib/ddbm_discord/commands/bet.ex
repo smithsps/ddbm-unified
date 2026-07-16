@@ -7,12 +7,14 @@ defmodule DdbmDiscord.Commands.Bet do
 
   require Logger
   alias Ddbm.Betting
+  alias Ddbm.Economy.Config
   alias DdbmDiscord.Helpers.Interaction, as: Helper
 
   def execute(interaction) do
     case Helper.get_subcommand(interaction) do
       "open" -> open(interaction)
       "place" -> place(interaction)
+      "mine" -> mine(interaction)
       "lock" -> manage(interaction, :lock)
       "resolve" -> resolve(interaction)
       "cancel" -> manage(interaction, :cancel)
@@ -26,23 +28,71 @@ defmodule DdbmDiscord.Commands.Bet do
   """
   def error_message(reason) do
     case reason do
-      :locked -> "🔒 Betting is closed for this match."
-      :not_found -> "That match doesn't exist."
-      :invalid_side -> "Side must be `win` or `lose`."
-      :invalid_amount -> "Please enter a positive whole-number amount."
-      :over_match_cap -> "That's over the per-bet limit."
-      :over_daily_cap -> "That would exceed your daily betting allowance."
-      :subject_must_bet_win -> "You can only bet on yourself to **win**."
-      :already_bet -> "You've already placed a bet on this match."
-      :insufficient_balance -> "You don't have enough coins for that bet."
-      :unauthorized -> "You're not allowed to do that."
-      :not_open -> "This match isn't open."
-      :not_resolvable -> "This match can't be resolved right now."
-      :not_cancelable -> "This match can't be canceled right now."
-      :not_pending -> "This match isn't awaiting confirmation."
-      :cannot_self_confirm -> "You resolved this match — someone else must confirm it."
-      :invalid_outcome -> "Outcome must be `win` or `lose`."
-      _ -> "Something went wrong."
+      :locked ->
+        "🔒 Betting is closed for this match."
+
+      :not_found ->
+        "That match doesn't exist."
+
+      :invalid_side ->
+        "Side must be `win` or `lose`."
+
+      :invalid_amount ->
+        "Please enter a positive whole-number amount."
+
+      :over_match_cap ->
+        "That's over the per-bet limit."
+
+      :over_daily_cap ->
+        "That would exceed your daily betting allowance."
+
+      :subject_must_bet_win ->
+        "You can only bet on yourself to **win**."
+
+      :already_bet ->
+        "You've already placed a bet on this match."
+
+      :insufficient_balance ->
+        "You don't have enough coins for that bet."
+
+      :unauthorized ->
+        "You're not allowed to do that."
+
+      :not_open ->
+        "This match isn't open."
+
+      :not_resolvable ->
+        "This match can't be resolved right now."
+
+      :not_cancelable ->
+        "This match can't be canceled right now."
+
+      :not_pending ->
+        "This match isn't awaiting confirmation."
+
+      :cannot_self_confirm ->
+        "You resolved this match — someone else must confirm it."
+
+      :invalid_outcome ->
+        "Outcome must be `win` or `lose`."
+
+      :tracking_requires_subject ->
+        "Choose a subject to auto-resolve this match."
+
+      :subject_not_linked ->
+        "That subject does not have an enabled Riot link."
+
+      :subject_has_no_puuids ->
+        "That subject's Riot link has no accounts."
+
+      :riot_unavailable ->
+        "Riot integration is unavailable, so automatic resolution cannot be enabled."
+
+      :tracked_lock_too_late ->
+        "Auto-resolved markets must lock within #{Config.tracked_lock_deadline_minutes()} minutes of being opened."
+
+      _ ->
+        "Something went wrong."
     end
   end
 
@@ -54,13 +104,15 @@ defmodule DdbmDiscord.Commands.Bet do
     title = Helper.get_subcommand_option(interaction, "title")
     subject = Helper.get_subcommand_option(interaction, "subject")
     locks_in = Helper.get_subcommand_option(interaction, "locks_in")
+    auto_resolve = Helper.get_subcommand_option(interaction, "auto_resolve") || false
 
     attrs = %{
       guild_id: guild_id,
       title: title,
       created_by: user_id,
       subject_discord_id: subject && to_string(subject),
-      locks_in_minutes: locks_in
+      locks_in_minutes: locks_in,
+      track_result: auto_resolve
     }
 
     case Betting.open_match(attrs) do
@@ -73,8 +125,8 @@ defmodule DdbmDiscord.Commands.Bet do
       {:error, :too_many_open_matches} ->
         Helper.reply_ephemeral(interaction, "You already have too many open matches.")
 
-      {:error, _reason} ->
-        Helper.reply_ephemeral(interaction, "Could not open the match.")
+      {:error, reason} ->
+        Helper.reply_ephemeral(interaction, error_message(reason))
     end
   end
 
@@ -100,6 +152,35 @@ defmodule DdbmDiscord.Commands.Bet do
             Helper.reply_ephemeral(interaction, error_message(reason))
         end
     end
+  end
+
+  defp mine(interaction) do
+    user_id = to_string(interaction.member.user_id)
+    guild_id = to_string(interaction.guild_id)
+    bets = Betting.list_user_active_bets(guild_id, user_id)
+
+    message =
+      case bets do
+        [] ->
+          "You don't have any active bets."
+
+        _ ->
+          lines =
+            bets
+            |> Enum.take(10)
+            |> Enum.map(fn bet ->
+              estimate = Betting.potential_payout(bet.match, bet)
+              title = String.slice(bet.match.title, 0, 60)
+
+              "• Match ##{bet.match.id} **#{title}** — " <>
+                "#{String.upcase(bet.side)} · #{bet.amount} escrowed · " <>
+                "estimated #{estimate.total} total if it wins"
+            end)
+
+          "🎟️ **Your active bets**\n" <> Enum.join(lines, "\n")
+      end
+
+    Helper.reply_ephemeral(interaction, message)
   end
 
   defp resolve(interaction) do
@@ -148,7 +229,10 @@ defmodule DdbmDiscord.Commands.Bet do
 
         case result do
           {:ok, updated} ->
-            Helper.reply_ephemeral(interaction, "Match ##{updated.id} is now **#{updated.state}**.")
+            Helper.reply_ephemeral(
+              interaction,
+              "Match ##{updated.id} is now **#{updated.state}**."
+            )
 
           {:error, reason} ->
             Helper.reply_ephemeral(interaction, error_message(reason))
@@ -162,8 +246,11 @@ defmodule DdbmDiscord.Commands.Bet do
     case Helper.get_subcommand_option(interaction, "match") do
       nil ->
         case mode do
-          :open -> Betting.latest_open_match(guild_id)
-          :manage -> Betting.latest_manageable_match(guild_id, to_string(interaction.member.user_id))
+          :open ->
+            Betting.latest_open_match(guild_id)
+
+          :manage ->
+            Betting.latest_manageable_match(guild_id, to_string(interaction.member.user_id))
         end
 
       id when is_integer(id) ->

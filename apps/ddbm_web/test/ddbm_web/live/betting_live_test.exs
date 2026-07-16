@@ -47,4 +47,14 @@ defmodule DdbmWeb.BettingLiveTest do
     assert Economy.balance(user.discord_id) == before - 100
     assert Betting.get_user_bet(match.id, user.discord_id).amount == 100
   end
+
+  test "shows the current user's bet on its active match card", %{conn: conn, user: user} do
+    {:ok, match} =
+      Betting.open_match(%{guild_id: @guild, title: "Visible bet", created_by: "someone-else"})
+
+    {:ok, bet} = Betting.place_bet(match, user.discord_id, "lose", 75)
+    {:ok, view, _html} = live(conn, ~p"/betting")
+
+    assert has_element?(view, "#your-bet-#{bet.id}")
+  end
 end

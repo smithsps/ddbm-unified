@@ -37,8 +37,12 @@ config :ddbm, Oban,
 config :ddbm_discord, start_bot: false
 config :ddbm, :role_menu_role_provider, Ddbm.RoleMenus.NoopRoleProvider
 
-# Route lolstats API calls through Req.Test stubs (no real HTTP in tests).
-config :ddbm, Ddbm.Lolstats.Client, req_options: [plug: {Req.Test, Ddbm.Lolstats.Client}]
+# Route Riot API calls through Req.Test stubs (no real HTTP in tests).
+config :ddbm, Ddbm.Riot.Client,
+  api_key: "test-riot-key",
+  regional_base_url: "http://riot.test",
+  platform_base_url: "http://riot.test",
+  req_options: [plug: {Req.Test, Ddbm.Riot.Client}]
 
 # All outbound Discord REST calls go through the DiscordApi seam; tests use a
 # Mox mock so nothing ever reaches Discord.

@@ -11,6 +11,7 @@ defmodule DdbmDiscord.BetInteractionsTest do
   alias Ddbm.Betting
   alias Ddbm.Economy
   alias DdbmDiscord.Consumer
+  alias DdbmDiscord.Commands.Bet, as: BetCommand
   alias DdbmDiscord.MatchEmbed
 
   @creator "900000001"
@@ -61,6 +62,7 @@ defmodule DdbmDiscord.BetInteractionsTest do
         assert [row] = response.data.components
         assert [input] = row.components
         assert input.custom_id == MatchEmbed.amount_input_id()
+        assert input.placeholder == "Available balance: 500"
         {:ok}
       end)
 
@@ -147,6 +149,25 @@ defmodule DdbmDiscord.BetInteractionsTest do
         modal_interaction("betmodal:999999:win", @bettor, MatchEmbed.amount_input_id(), "100")
 
       Consumer.handle_event({:INTERACTION_CREATE, interaction, nil})
+    end
+  end
+
+  describe "/bet mine" do
+    test "returns the user's active escrow and estimated return" do
+      match = open_match()
+      {:ok, _} = Betting.place_bet(match, @bettor, "win", 100)
+
+      expect_ephemeral_reply(fn content ->
+        assert content =~ "Your active bets"
+        assert content =~ "100 escrowed"
+        assert content =~ "estimated"
+      end)
+
+      BetCommand.execute(%{
+        guild_id: 42,
+        member: %{user_id: @bettor},
+        data: %{options: [%{type: 1, name: "mine", options: []}]}
+      })
     end
   end
 
