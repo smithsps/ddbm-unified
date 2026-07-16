@@ -15,8 +15,6 @@ defmodule Ddbm.Economy.Config do
     stream_reward_per_15_min: 10,
     stream_reward_daily_cap: 120,
     stream_minimum_seconds: 600,
-    house_match_cap: 250,
-    daily_house_stake_cap: 500,
     match_exposure_cap: 500,
     default_locks_in_minutes: 10,
     max_open_matches_per_creator: 2,

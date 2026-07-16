@@ -152,24 +152,15 @@ defmodule Ddbm.BettingTest do
       assert {:error, :locked} = Betting.place_bet(locked, "alice", "win", 100)
     end
 
-    test "rejects amount over the per-bet house cap" do
-      match = open_match("creator")
-      assert {:error, :over_match_cap} = Betting.place_bet(match, "alice", "win", 300)
-    end
-
     test "rejects non-positive amount" do
       match = open_match("creator")
       assert {:error, :invalid_amount} = Betting.place_bet(match, "alice", "win", 0)
     end
 
-    test "enforces the per-user daily stake cap" do
-      m1 = open_match("creator")
-      m2 = open_match("creator")
-      assert {:ok, _} = Betting.place_bet(m1, "alice", "win", 250)
-      assert {:ok, _} = Betting.place_bet(m2, "alice", "win", 250)
-      # 500 already staked today; any further stake exceeds the cap.
-      m3 = open_match("creator2")
-      assert {:error, :over_daily_cap} = Betting.place_bet(m3, "alice", "win", 1)
+    test "allows any stake the user can afford" do
+      match = open_match("creator")
+      assert {:ok, %Bet{amount: 500}} = Betting.place_bet(match, "alice", "win", 500)
+      assert Economy.balance("alice") == 0
     end
 
     test "subject must bet win on their own match" do

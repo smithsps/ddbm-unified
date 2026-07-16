@@ -39,6 +39,14 @@ defmodule DdbmWeb.AdminComponents do
             Coin Economy
           </.admin_nav_link>
           <.admin_nav_link
+            active={@active == :betting}
+            navigate={~p"/admin/betting"}
+            icon="🎲"
+            id="betting-admin-nav"
+          >
+            Betting
+          </.admin_nav_link>
+          <.admin_nav_link
             active={@active == :riot_links}
             navigate={~p"/admin/riot-links"}
             icon="🎮"
@@ -65,6 +73,9 @@ defmodule DdbmWeb.AdminComponents do
             </.admin_mobile_link>
             <.admin_mobile_link active={@active == :economy} navigate={~p"/admin/economy"}>
               Economy
+            </.admin_mobile_link>
+            <.admin_mobile_link active={@active == :betting} navigate={~p"/admin/betting"}>
+              Betting
             </.admin_mobile_link>
             <.admin_mobile_link active={@active == :riot_links} navigate={~p"/admin/riot-links"}>
               Riot Links

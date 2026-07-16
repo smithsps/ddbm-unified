@@ -39,22 +39,24 @@ defmodule Ddbm.Workers.RiotBettingWorker do
 
   defp settle_due_results do
     Betting.list_due_riot_matches("awaiting_result")
-    |> Enum.each(fn match ->
-      case fetch_result(match) do
-        {:ok, result} ->
-          handle_result(match, result)
+    |> Enum.each(&settle_match/1)
+  end
 
-        {:error, :not_found} ->
-          reschedule_result_or_abandon(match)
+  defp settle_match(match) do
+    case fetch_result(match) do
+      {:ok, result} ->
+        handle_result(match, result)
 
-        {:error, {:rate_limited, ms}} ->
-          defer_match(match, ms)
+      {:error, :not_found} ->
+        reschedule_result_or_abandon(match)
 
-        {:error, reason} ->
-          Logger.warning("Riot result fetch failed for match ##{match.id}: #{inspect(reason)}")
-          Betting.schedule_riot_poll(match, RiotConfig.result_poll_seconds())
-      end
-    end)
+      {:error, {:rate_limited, ms}} ->
+        defer_match(match, ms)
+
+      {:error, reason} ->
+        Logger.warning("Riot result fetch failed for match ##{match.id}: #{inspect(reason)}")
+        Betting.schedule_riot_poll(match, RiotConfig.result_poll_seconds())
+    end
   end
 
   defp fetch_result(match) do
@@ -96,6 +98,12 @@ defmodule Ddbm.Workers.RiotBettingWorker do
     do: not is_integer(duration) or duration < @remake_seconds
 
   defp result_subject_puuids(match) do
+    represented_puuids =
+      case match.subjects do
+        %Ecto.Association.NotLoaded{} -> []
+        subjects -> Enum.map(subjects, & &1.puuid)
+      end
+
     legacy_puuids =
       if is_nil(match.game_started_at) do
         match.subject_discord_id
@@ -105,7 +113,7 @@ defmodule Ddbm.Workers.RiotBettingWorker do
         []
       end
 
-    [match.subject_puuid | legacy_puuids]
+    [match.subject_puuid | represented_puuids ++ legacy_puuids]
     |> Enum.filter(&(is_binary(&1) and &1 != ""))
     |> Enum.uniq()
   end
@@ -232,8 +240,7 @@ defmodule Ddbm.Workers.RiotBettingWorker do
 
         :missing ->
           case Betting.record_riot_tracking_miss(match) do
-            {:ok, %{riot_tracking_misses: misses} = updated} when misses >= 2 -> end_game(updated)
-            {:ok, _updated} -> :ok
+            {:ok, updated} -> end_game(updated)
             error -> error
           end
 
@@ -279,20 +286,36 @@ defmodule Ddbm.Workers.RiotBettingWorker do
   end
 
   defp tracking_targets(match) do
-    if is_binary(match.subject_puuid) and match.subject_puuid != "" and
-         is_binary(match.riot_platform_id) and match.riot_platform_id != "" and
-         not is_nil(match.game_started_at) do
-      [%{puuid: match.subject_puuid, platform_id: match.riot_platform_id}]
-    else
-      match.subject_discord_id
-      |> Riot.accounts_for_subject()
-      |> Enum.map(&%{puuid: &1.puuid, platform_id: &1.platform_id})
+    represented =
+      case match.subjects do
+        %Ecto.Association.NotLoaded{} ->
+          []
+
+        subjects ->
+          subjects
+          |> Enum.filter(&(is_binary(&1.puuid) and &1.puuid != ""))
+          |> Enum.map(&%{puuid: &1.puuid, platform_id: &1.platform_id})
+      end
+
+    cond do
+      represented != [] ->
+        represented
+
+      is_binary(match.subject_puuid) and match.subject_puuid != "" and
+        is_binary(match.riot_platform_id) and match.riot_platform_id != "" and
+          not is_nil(match.game_started_at) ->
+        [%{puuid: match.subject_puuid, platform_id: match.riot_platform_id}]
+
+      true ->
+        match.subject_discord_id
+        |> Riot.accounts_for_subject()
+        |> Enum.map(&%{puuid: &1.puuid, platform_id: &1.platform_id})
     end
   end
 
   defp end_game(match) do
     case Betting.mark_game_ended(match, DateTime.utc_now()) do
-      {:ok, ended} -> Betting.schedule_riot_poll(ended, RiotConfig.result_poll_seconds())
+      {:ok, ended} -> settle_match(ended)
       error -> error
     end
   end
@@ -370,16 +393,33 @@ defmodule Ddbm.Workers.RiotBettingWorker do
   end
 
   defp open_discovered_game(guild_id, game, discovering_account, linked) do
-    {_participant, subject, link} =
-      Enum.min_by(linked, fn {_p, account, link} -> {link.display_name, account.puuid} end)
+    linked =
+      linked
+      |> Enum.sort_by(fn {_participant, account, link} -> {link.display_name, account.puuid} end)
+      |> Enum.uniq_by(fn {_participant, _account, link} -> link.discord_user_id end)
+
+    [{_participant, subject, primary_link} | _] = linked
 
     route = subject.regional_route || discovering_account.regional_route
+    names = Enum.map(linked, fn {_participant, _account, link} -> link.display_name end)
+
+    subjects =
+      Enum.map(linked, fn {participant, account, link} ->
+        %{
+          discord_user_id: link.discord_user_id,
+          puuid: account.puuid,
+          display_name: link.display_name,
+          platform_id: account.platform_id,
+          team_id: participant.team_id
+        }
+      end)
 
     attrs = %{
       guild_id: guild_id,
-      title: "Will #{link.display_name} win? (League)",
-      subject_discord_id: link.discord_user_id,
+      title: "Will #{format_names(names)} win? (League)",
+      subject_discord_id: primary_link.discord_user_id,
       subject_puuid: subject.puuid,
+      subjects: subjects,
       riot_game_id: game.game_id,
       riot_platform_id: game.platform_id,
       riot_regional_route: route,
@@ -398,6 +438,14 @@ defmodule Ddbm.Workers.RiotBettingWorker do
       {:error, reason} ->
         Logger.warning("Could not open Riot market #{game.match_id}: #{inspect(reason)}")
     end
+  end
+
+  defp format_names([name]), do: name
+  defp format_names([first, second]), do: "#{first} & #{second}"
+
+  defp format_names(names) do
+    {last, initial} = List.pop_at(names, -1)
+    Enum.join(initial, ", ") <> " & " <> last
   end
 
   defp reschedule_result_or_abandon(match) do

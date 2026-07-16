@@ -69,16 +69,11 @@ defmodule DdbmWeb.BettingLive do
         <h1 class="text-3xl font-bold text-base-content mb-6">Betting</h1>
 
         <%!-- Coin summary --%>
-        <div class="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-8">
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 mb-8">
           <div class="p-6 rounded-xl bg-base-100 shadow-sm">
             <div class="text-4xl mb-2">🪙</div>
             <div class="text-3xl font-bold text-base-content">{@balance}</div>
             <div class="text-sm text-base-content/60">Coin balance</div>
-          </div>
-          <div class="p-6 rounded-xl bg-base-100 shadow-sm">
-            <div class="text-4xl mb-2">🎲</div>
-            <div class="text-3xl font-bold text-base-content">{@remaining_allowance}</div>
-            <div class="text-sm text-base-content/60">Remaining bet allowance today</div>
           </div>
           <div class="p-6 rounded-xl bg-base-100 shadow-sm" id="pool-balance-card">
             <div class="text-4xl mb-2">🏦</div>
@@ -178,8 +173,8 @@ defmodule DdbmWeb.BettingLive do
         <.status_badge label={@match.status_label} class={@match.status_class} />
       </div>
       <p class="text-sm text-base-content/60 mb-3">
-        <%= if @match.subject_name do %>
-          Subject: {@match.subject_name} ·
+        <%= if @match.subject_names do %>
+          {if @match.subject_count == 1, do: "Subject", else: "Subjects"}: {@match.subject_names} ·
         <% end %>
         by {@match.creator_name}
       </p>
@@ -241,7 +236,6 @@ defmodule DdbmWeb.BettingLive do
 
     socket
     |> assign(:balance, Economy.balance(user_id))
-    |> assign(:remaining_allowance, Betting.remaining_daily_allowance(user_id))
     |> assign(:pool_balance, Economy.pool_balance(guild_id))
     |> assign(:open_matches, open_matches)
     |> assign(
@@ -276,7 +270,16 @@ defmodule DdbmWeb.BettingLive do
       id: match.id,
       title: match.title,
       creator_name: display_name(match.created_by, guild_id),
-      subject_name: match.subject_discord_id && display_name(match.subject_discord_id, guild_id),
+      subject_names:
+        match
+        |> Betting.subject_discord_ids()
+        |> Enum.map(&display_name(&1, guild_id))
+        |> Enum.join(" & ")
+        |> case do
+          "" -> nil
+          names -> names
+        end,
+      subject_count: length(Betting.subject_discord_ids(match)),
       win_total: sum_amounts(win_bets),
       lose_total: sum_amounts(lose_bets),
       win_names: names(win_bets, guild_id),
@@ -330,8 +333,6 @@ defmodule DdbmWeb.BettingLive do
     case reason do
       :locked -> "Betting is closed for this match."
       :invalid_amount -> "Please enter a positive whole-number amount."
-      :over_match_cap -> "That's over the per-bet limit."
-      :over_daily_cap -> "That would exceed your daily betting allowance."
       :subject_must_bet_win -> "You can only bet on yourself to win."
       :already_bet -> "You've already placed a bet on this match."
       :insufficient_balance -> "You don't have enough coins for that bet."

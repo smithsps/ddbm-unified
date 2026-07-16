@@ -13,8 +13,7 @@ defmodule Ddbm.Betting do
   alias Ddbm.Economy
   alias Ddbm.Economy.Config
   alias Ddbm.Admin
-  alias Ddbm.Betting.{Match, Bet}
-  alias Ddbm.Tokens
+  alias Ddbm.Betting.{Match, MatchSubject, Bet}
 
   @pubsub Ddbm.PubSub
   @topic "betting"
@@ -51,15 +50,15 @@ defmodule Ddbm.Betting do
 
   ## Queries
 
-  @doc "Gets a match by id (preloading bets), or nil."
+  @doc "Gets a match by id (preloading bets and represented subjects), or nil."
   def get_match(id) do
     Match
     |> Repo.get(id)
-    |> Repo.preload(:bets)
+    |> Repo.preload([:bets, :subjects])
   end
 
   @doc "Gets a match by id, raising if missing."
-  def get_match!(id), do: Match |> Repo.get!(id) |> Repo.preload(:bets)
+  def get_match!(id), do: Match |> Repo.get!(id) |> Repo.preload([:bets, :subjects])
 
   @doc "Lists the bets on a match."
   def list_bets(match_id) do
@@ -79,7 +78,7 @@ defmodule Ddbm.Betting do
     |> where([m], m.guild_id == ^guild_id and m.state in ^states)
     |> order_by([m], desc: m.inserted_at)
     |> Repo.all()
-    |> Repo.preload(:bets)
+    |> Repo.preload([:bets, :subjects])
   end
 
   @doc "Lists open and locked matches for a guild, newest first."
@@ -114,7 +113,7 @@ defmodule Ddbm.Betting do
     |> Repo.one()
     |> case do
       nil -> nil
-      match -> Repo.preload(match, :bets)
+      match -> Repo.preload(match, [:bets, :subjects])
     end
   end
 
@@ -131,7 +130,7 @@ defmodule Ddbm.Betting do
     |> Repo.one()
     |> case do
       nil -> nil
-      match -> Repo.preload(match, :bets)
+      match -> Repo.preload(match, [:bets, :subjects])
     end
   end
 
@@ -164,14 +163,23 @@ defmodule Ddbm.Betting do
 
   def pending_confirmation?(%Match{}), do: false
 
-  @doc "Returns the remaining daily house-stake allowance for a user (coins)."
-  def remaining_daily_allowance(user_id) do
-    max(0, Config.daily_house_stake_cap() - daily_staked(user_id))
-  end
-
   @doc "Returns whether the given actor may manage (lock/resolve/cancel) the match."
   def can_manage?(%Match{created_by: created_by}, actor) do
     to_string(actor) == to_string(created_by) or Admin.admin?(actor)
+  end
+
+  @doc "Returns every Discord subject represented by a market, including legacy matches."
+  def subject_discord_ids(%Match{} = match) do
+    ids =
+      case match.subjects do
+        %Ecto.Association.NotLoaded{} -> []
+        subjects when is_list(subjects) -> Enum.map(subjects, & &1.discord_user_id)
+      end
+
+    case ids do
+      [] -> if(match.subject_discord_id, do: [match.subject_discord_id], else: [])
+      _ -> Enum.uniq(ids)
+    end
   end
 
   ## Open
@@ -269,39 +277,48 @@ defmodule Ddbm.Betting do
   idempotent across ticks).
   """
   def open_auto_match(%{locks_at: %DateTime{} = locks_at} = attrs) do
-    %Match{}
-    |> Match.create_changeset(%{
-      guild_id: to_string(attrs[:guild_id]),
-      title: attrs[:title],
-      subject_discord_id: attrs[:subject_discord_id] && to_string(attrs[:subject_discord_id]),
-      created_by: "system",
-      state: "open",
-      locks_at: locks_at,
-      auto: true,
-      riot_game_id: to_string(attrs[:riot_game_id]),
-      riot_platform_id: attrs[:riot_platform_id],
-      riot_match_id: attrs[:riot_match_id],
-      subject_puuid: attrs[:subject_puuid],
-      riot_regional_route: attrs[:riot_regional_route],
-      game_started_at: attrs[:game_started_at],
-      next_riot_poll_at:
-        DateTime.utc_now()
-        |> DateTime.truncate(:second)
-        |> DateTime.add(Ddbm.Riot.Config.tracking_poll_seconds(), :second),
-      auto_status: "watching"
-    })
-    |> Repo.insert()
-    |> case do
-      {:ok, match} ->
-        notify(match.id, match.guild_id)
-        {:ok, match}
+    changeset =
+      Match.create_changeset(%Match{}, %{
+        guild_id: to_string(attrs[:guild_id]),
+        title: attrs[:title],
+        subject_discord_id: attrs[:subject_discord_id] && to_string(attrs[:subject_discord_id]),
+        created_by: "system",
+        state: "open",
+        locks_at: locks_at,
+        auto: true,
+        riot_game_id: to_string(attrs[:riot_game_id]),
+        riot_platform_id: attrs[:riot_platform_id],
+        riot_match_id: attrs[:riot_match_id],
+        subject_puuid: attrs[:subject_puuid],
+        riot_regional_route: attrs[:riot_regional_route],
+        game_started_at: attrs[:game_started_at],
+        next_riot_poll_at:
+          DateTime.utc_now()
+          |> DateTime.truncate(:second)
+          |> DateTime.add(Ddbm.Riot.Config.tracking_poll_seconds(), :second),
+        auto_status: "watching"
+      })
 
-      {:error, %Ecto.Changeset{} = changeset} ->
+    Ecto.Multi.new()
+    |> Ecto.Multi.insert(:match, changeset)
+    |> Ecto.Multi.run(:subjects, fn repo, %{match: match} ->
+      insert_match_subjects(repo, match, attrs[:subjects] || [])
+    end)
+    |> Repo.transaction()
+    |> case do
+      {:ok, %{match: match}} ->
+        notify(match.id, match.guild_id)
+        {:ok, Repo.preload(match, [:bets, :subjects])}
+
+      {:error, :match, %Ecto.Changeset{} = changeset, _changes} ->
         if riot_game_conflict?(changeset) do
           {:error, :duplicate_game}
         else
           {:error, changeset}
         end
+
+      {:error, :subjects, reason, _changes} ->
+        {:error, reason}
     end
   end
 
@@ -332,7 +349,7 @@ defmodule Ddbm.Betting do
     |> where([m], m.auto == true and m.state in ["open", "locked"])
     |> order_by([m], asc: m.inserted_at)
     |> Repo.all()
-    |> Repo.preload(:bets)
+    |> Repo.preload([:bets, :subjects])
   end
 
   @doc "Lists due Riot tracking/result work in priority order."
@@ -342,7 +359,7 @@ defmodule Ddbm.Betting do
     |> where([m], is_nil(m.next_riot_poll_at) or m.next_riot_poll_at <= ^now)
     |> order_by([m], asc_nulls_first: m.next_riot_poll_at, asc: m.id)
     |> Repo.all()
-    |> Repo.preload(:bets)
+    |> Repo.preload([:bets, :subjects])
   end
 
   @doc "Records a Riot poll and schedules the next attempt without sleeping."
@@ -391,7 +408,7 @@ defmodule Ddbm.Betting do
     |> where([m], m.state in ["open", "locked"])
     |> order_by([m], asc: m.inserted_at)
     |> Repo.all()
-    |> Repo.preload(:bets)
+    |> Repo.preload([:bets, :subjects])
   end
 
   @doc "Lists manually opened tracked matches still searching for their Riot result."
@@ -401,7 +418,7 @@ defmodule Ddbm.Betting do
     |> where([m], m.state in ["open", "locked"])
     |> order_by([m], asc: m.inserted_at)
     |> Repo.all()
-    |> Repo.preload(:bets)
+    |> Repo.preload([:bets, :subjects])
   end
 
   @doc """
@@ -511,9 +528,8 @@ defmodule Ddbm.Betting do
   stake with a balance check.
 
   Returns `{:ok, bet}` or `{:error, reason}` where reason is one of
-  `:locked`, `:invalid_side`, `:invalid_amount`, `:over_match_cap`,
-  `:over_daily_cap`, `:subject_must_bet_win`, `:already_bet`,
-  `:insufficient_balance`.
+  `:locked`, `:invalid_side`, `:invalid_amount`, `:subject_must_bet_win`,
+  `:already_bet`, `:insufficient_balance`.
   """
   def place_bet(%Match{} = match, user_id, side, amount) do
     user_id = to_string(user_id)
@@ -526,7 +542,6 @@ defmodule Ddbm.Betting do
       |> Ecto.Multi.run(:subject_rule, fn _repo, %{match: m} ->
         check_subject_side(m, user_id, side)
       end)
-      |> Ecto.Multi.run(:daily_cap, fn repo, _ -> check_daily_cap(repo, user_id, amount) end)
       |> Ecto.Multi.insert(
         :bet,
         Bet.create_changeset(%Bet{}, %{
@@ -549,52 +564,43 @@ defmodule Ddbm.Betting do
   defp validate_side(side) when side in ["win", "lose"], do: :ok
   defp validate_side(_), do: {:error, :invalid_side}
 
-  defp validate_amount(amount) when is_integer(amount) and amount > 0 do
-    if amount <= Config.house_match_cap(), do: :ok, else: {:error, :over_match_cap}
-  end
+  defp validate_amount(amount) when is_integer(amount) and amount > 0, do: :ok
 
   defp validate_amount(_), do: {:error, :invalid_amount}
 
   defp reload_open_match(repo, match_id) do
     case repo.get(Match, match_id) do
-      nil -> {:error, :not_found}
-      %Match{state: "open"} = m -> if locked?(m), do: {:error, :locked}, else: {:ok, m}
-      %Match{} -> {:error, :locked}
+      nil ->
+        {:error, :not_found}
+
+      %Match{state: "open"} = m ->
+        m = repo.preload(m, :subjects)
+        if locked?(m), do: {:error, :locked}, else: {:ok, m}
+
+      %Match{} ->
+        {:error, :locked}
     end
   end
 
-  defp check_subject_side(%Match{subject_discord_id: subject}, user_id, side) do
+  defp check_subject_side(%Match{} = match, user_id, side) do
     cond do
-      is_nil(subject) -> {:ok, :ok}
-      to_string(subject) != user_id -> {:ok, :ok}
+      user_id not in subject_discord_ids(match) -> {:ok, :ok}
       side == "win" -> {:ok, :ok}
       true -> {:error, :subject_must_bet_win}
     end
   end
 
-  defp check_daily_cap(repo, user_id, amount) do
-    staked = daily_staked(user_id, repo)
+  defp insert_match_subjects(_repo, _match, []), do: {:ok, []}
 
-    if staked + amount <= Config.daily_house_stake_cap() do
-      {:ok, staked}
-    else
-      {:error, :over_daily_cap}
-    end
-  end
+  defp insert_match_subjects(repo, match, subjects) do
+    Enum.reduce_while(subjects, {:ok, []}, fn attrs, {:ok, inserted} ->
+      attrs = Map.put(attrs, :match_id, match.id)
 
-  @doc """
-  Total coins a user has staked (non-refunded bet amounts) since the start of the
-  current economy-day. Positive number.
-  """
-  def daily_staked(user_id, repo \\ Repo) do
-    day_start = Tokens.beginning_of_day()
-
-    Bet
-    |> where([b], b.user_id == ^to_string(user_id))
-    |> where([b], b.status != "refunded")
-    |> where([b], b.inserted_at >= ^day_start)
-    |> repo.aggregate(:sum, :amount)
-    |> Kernel.||(0)
+      case repo.insert(MatchSubject.create_changeset(struct(MatchSubject), attrs)) do
+        {:ok, subject} -> {:cont, {:ok, [subject | inserted]}}
+        {:error, reason} -> {:halt, {:error, reason}}
+      end
+    end)
   end
 
   defp normalize_place_bet_result({:ok, %{bet: bet}}), do: {:ok, bet}

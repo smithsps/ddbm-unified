@@ -45,6 +45,7 @@ defmodule Ddbm.Betting.Match do
     field :auto_status, :string
 
     has_many :bets, Ddbm.Betting.Bet
+    has_many :subjects, Ddbm.Betting.MatchSubject
 
     timestamps(type: :utc_datetime)
   end

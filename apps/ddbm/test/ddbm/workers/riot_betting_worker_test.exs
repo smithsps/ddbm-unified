@@ -117,7 +117,21 @@ defmodule Ddbm.Workers.RiotBettingWorkerTest do
     assert Betting.list_auto_pending_matches() == []
   end
 
-  test "multiple watched participants dedupe and opposing linked teams skip" do
+  test "same-team watched participants share one market and are all represented" do
+    watched_account!("one", "p1", name: "One")
+    watched_account!("two", "p2", name: "Two")
+    players = [%{"puuid" => "p1", "teamId" => 100}, %{"puuid" => "p2", "teamId" => 100}]
+    stub(fn conn -> Req.Test.json(conn, live_game(%{"participants" => players})) end)
+
+    RiotBettingWorker.tick(@guild)
+
+    [match] = Betting.list_auto_pending_matches()
+    assert match.title == "Will One & Two win? (League)"
+    assert Enum.map(match.subjects, & &1.discord_user_id) |> Enum.sort() == ["one", "two"]
+    assert {:error, :subject_must_bet_win} = Betting.place_bet(match, "two", "lose", 50)
+  end
+
+  test "opposing linked teams skip" do
     watched_account!("one", "p1", name: "One")
     watched_account!("two", "p2", name: "Two")
     players = [%{"puuid" => "p1", "teamId" => 100}, %{"puuid" => "p2", "teamId" => 200}]
@@ -126,7 +140,7 @@ defmodule Ddbm.Workers.RiotBettingWorkerTest do
     assert Betting.list_auto_pending_matches() == []
   end
 
-  test "game disappearance transitions to Match-v5 settlement using stored puuid" do
+  test "first game disappearance immediately settles from Match-v5 using stored puuid" do
     watched_account!()
     stub(fn conn -> Req.Test.json(conn, live_game()) end)
     RiotBettingWorker.tick(@guild)
@@ -139,25 +153,38 @@ defmodule Ddbm.Workers.RiotBettingWorkerTest do
       case conn.request_path do
         "/lol/spectator/v5/active-games/by-summoner/puuid-a" ->
           conn |> Plug.Conn.put_status(404) |> Req.Test.json(%{})
+
+        "/lol/match/v5/matches/NA1_111" ->
+          Req.Test.json(conn, match_detail())
       end
     end)
 
     RiotBettingWorker.tick(@guild)
-    first_miss = Betting.get_match(opened.id)
-    assert first_miss.auto_status == "watching"
-    assert first_miss.riot_tracking_misses == 1
-    due!(first_miss)
 
-    RiotBettingWorker.tick(@guild)
-    awaiting = Betting.get_match(opened.id)
-    assert awaiting.auto_status == "awaiting_result"
-    assert awaiting.riot_tracking_misses == 2
-    due!(awaiting)
+    assert %{state: "resolved", outcome: "win", riot_tracking_misses: 1} =
+             Betting.get_match(opened.id)
 
-    stub(fn conn -> Req.Test.json(conn, match_detail()) end)
-    RiotBettingWorker.tick(@guild)
-    assert %{state: "resolved", outcome: "win"} = Betting.get_match(opened.id)
     assert Economy.balance("winner") == 600
+  end
+
+  test "first disappearance waits on Match-v5 when the result is not published yet" do
+    watched_account!()
+    stub(fn conn -> Req.Test.json(conn, live_game()) end)
+    RiotBettingWorker.tick(@guild)
+    [opened] = Betting.list_auto_pending_matches()
+    due!(opened)
+
+    stub(fn conn -> conn |> Plug.Conn.put_status(404) |> Req.Test.json(%{}) end)
+    RiotBettingWorker.tick(@guild)
+
+    assert %{
+             state: "open",
+             auto_status: "awaiting_result",
+             riot_tracking_misses: 1,
+             next_riot_poll_at: next_poll
+           } = Betting.get_match(opened.id)
+
+    assert next_poll
   end
 
   test "remakes cancel and refund" do

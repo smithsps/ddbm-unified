@@ -51,8 +51,6 @@ New context in `apps/ddbm/lib/ddbm/economy.ex` + schemas under `apps/ddbm/lib/dd
 | `stream_reward_per_15_min` | 10 |
 | `stream_reward_daily_cap` | 120 |
 | `stream_minimum_seconds` | 600 |
-| `house_match_cap` (max stake per bet; absolute cap in this phase) | 250 |
-| `daily_house_stake_cap` (per user) | 500 |
 | `match_exposure_cap` (max net house loss per match) | 500 |
 | `default_locks_in_minutes` | 10 |
 | `max_open_matches_per_creator` | 2 |
@@ -97,11 +95,10 @@ Balance math, idempotent grant/claim, stream reward rounding + daily cap + minim
 
 **`place_bet(match, user_id, side, amount)`** — single `Ecto.Multi`:
 1. Match state is `open` **and** `DateTime.utc_now() < locks_at` (check both — the auto-lock is a timestamp, not a background job; treat a past `locks_at` as locked everywhere).
-2. `0 < amount <= house_match_cap`.
-3. User's summed bet stakes since `Tokens.beginning_of_day/1` + `amount` `<= daily_house_stake_cap`.
-4. If `user_id == subject_discord_id`, side must be `win`.
-5. No existing bet on this match.
-6. Debit escrow: ledger entry `bet_stake`, amount `-amount`, ref bet id — fails on insufficient balance.
+2. `amount > 0`; available balance is the only stake-size limit.
+3. If the user is represented by the market, side must be `win`.
+4. No existing bet on this match.
+5. Debit escrow: ledger entry `bet_stake`, amount `-amount`, ref bet id — fails on insufficient balance.
 
 **`lock_match(match, actor)`**: actor is creator or admin; `open → locked`.
 

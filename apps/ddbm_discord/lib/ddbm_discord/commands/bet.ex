@@ -40,12 +40,6 @@ defmodule DdbmDiscord.Commands.Bet do
       :invalid_amount ->
         "Please enter a positive whole-number amount."
 
-      :over_match_cap ->
-        "That's over the per-bet limit."
-
-      :over_daily_cap ->
-        "That would exceed your daily betting allowance."
-
       :subject_must_bet_win ->
         "You can only bet on yourself to **win**."
 
