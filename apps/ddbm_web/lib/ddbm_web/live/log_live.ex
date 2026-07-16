@@ -47,8 +47,9 @@ defmodule DdbmWeb.LogLive do
     {:noreply, socket}
   end
 
-  def handle_event("search_log_members", %{"query" => query}, socket) do
+  def handle_event("search_log_members", params, socket) do
     if admin_event?(socket) do
+      query = params["query"] || params["value"] || ""
       guild_id = Application.get_env(:ddbm_discord, :guild_id, "")
 
       results =

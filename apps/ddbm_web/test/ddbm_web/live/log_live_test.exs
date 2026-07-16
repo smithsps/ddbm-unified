@@ -57,6 +57,17 @@ defmodule DdbmWeb.LogLiveTest do
     assert has_element?(view, "#transaction-#{unrelated.id}")
   end
 
+  test "admin member search accepts the browser keyup payload", %{conn: conn, target: target} do
+    {:ok, view, _html} = live(conn, ~p"/tokens/log")
+    view |> element(~s(button[phx-value-mode="all_transactions"])) |> render_click()
+
+    view
+    |> element("#log-member-search")
+    |> render_keyup(%{"key" => "t", "value" => "Target"})
+
+    assert has_element?(view, "#log-member-#{target.discord_id}")
+  end
+
   test "selecting and clearing the member filter reset pagination", %{
     conn: conn,
     target: target,

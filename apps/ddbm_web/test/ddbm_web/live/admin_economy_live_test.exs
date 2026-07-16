@@ -48,7 +48,10 @@ defmodule DdbmWeb.AdminEconomyLiveTest do
   } do
     {:ok, view, _html} = live(conn, ~p"/admin/economy")
 
-    view |> element("#economy-member-search") |> render_keyup(%{"query" => "Target"})
+    view
+    |> element("#economy-member-search")
+    |> render_keyup(%{"key" => "t", "value" => "Target"})
+
     assert has_element?(view, "#economy-member-#{member.discord_id}")
 
     view |> element("#economy-member-#{member.discord_id}") |> render_click()

@@ -31,7 +31,9 @@ defmodule DdbmWeb.AdminEconomyLive do
   end
 
   @impl true
-  def handle_event("search_members", %{"query" => query}, socket) do
+  def handle_event("search_members", params, socket) do
+    query = params["query"] || params["value"] || ""
+
     results =
       if String.length(String.trim(query)) >= 2 and socket.assigns.guild_id != "" do
         Discord.search_members(query, socket.assigns.guild_id)
