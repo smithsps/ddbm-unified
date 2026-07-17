@@ -4,7 +4,7 @@ Guidance for Claude Code when working in this repository.
 
 ## What this is
 
-DDBM is a Discord community app for a friend group: members earn and gift **vanity tokens** (carry/leader/streamer/toxic), the bot tracks who is streaming, and a **coin economy with match betting** is being built (design + build order in `plan.md`). Users log in to the web UI with Discord OAuth; a Nostrum bot handles slash commands and gateway events in the guild.
+DDBM is a Discord community app for a friend group: members earn and gift **vanity tokens** (carry/leader/streamer/toxic), the bot tracks who is streaming, and a **coin economy with match betting** lets members wager on League games (auto-resolved via the Riot API) and one-off prop bets. Users log in to the web UI with Discord OAuth; a Nostrum bot handles slash commands and gateway events in the guild.
 
 ## Architecture
 
