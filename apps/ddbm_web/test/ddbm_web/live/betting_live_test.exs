@@ -57,4 +57,45 @@ defmodule DdbmWeb.BettingLiveTest do
 
     assert has_element?(view, "#your-bet-#{bet.id}")
   end
+
+  test "side select uses the selected match labels", %{conn: conn} do
+    {:ok, _match} =
+      Betting.open_match(%{
+        guild_id: @guild,
+        title: "1v1",
+        created_by: "label-owner",
+        option_win_label: "Simon",
+        option_lose_label: "Vougz"
+      })
+
+    {:ok, view, _html} = live(conn, ~p"/betting")
+    assert has_element?(view, "#bet-form option[value='win']", "Simon")
+    assert has_element?(view, "#bet-form option[value='lose']", "Vougz")
+  end
+
+  test "shows champion suffixes only when a subject has a champion", %{conn: conn} do
+    lock = DateTime.add(DateTime.utc_now(), 300, :second)
+
+    {:ok, _} =
+      Betting.open_auto_match(%{
+        guild_id: @guild,
+        title: "With champion",
+        riot_game_id: "web-champion",
+        locks_at: lock,
+        subjects: [%{discord_user_id: "champ", display_name: "Voug", champion_id: 64}]
+      })
+
+    {:ok, _} =
+      Betting.open_auto_match(%{
+        guild_id: @guild,
+        title: "Without champion",
+        riot_game_id: "web-no-champion",
+        locks_at: lock,
+        subjects: [%{discord_user_id: "bare", display_name: "Bare"}]
+      })
+
+    {:ok, _view, html} = live(conn, ~p"/betting")
+    assert html =~ "champ (Champion 64)"
+    assert html =~ "Subject: bare ·"
+  end
 end

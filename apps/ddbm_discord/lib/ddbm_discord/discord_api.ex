@@ -25,6 +25,9 @@ defmodule DdbmDiscord.DiscordApi do
               options :: keyword()
             ) :: {:ok, struct()} | {:error, term()}
 
+  @callback delete_message(channel_id :: snowflake(), message_id :: snowflake()) ::
+              {:ok} | {:error, term()}
+
   @callback bulk_overwrite_guild_commands(
               app_id :: snowflake(),
               guild_id :: snowflake(),
@@ -59,6 +62,9 @@ defmodule DdbmDiscord.DiscordApi do
 
   def edit_message(channel_id, message_id, options),
     do: impl().edit_message(channel_id, message_id, options)
+
+  def delete_message(channel_id, message_id),
+    do: impl().delete_message(channel_id, message_id)
 
   def bulk_overwrite_guild_commands(app_id, guild_id, commands),
     do: impl().bulk_overwrite_guild_commands(app_id, guild_id, commands)

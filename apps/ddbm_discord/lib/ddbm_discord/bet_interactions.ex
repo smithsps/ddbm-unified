@@ -24,7 +24,13 @@ defmodule DdbmDiscord.BetInteractions do
         Economy.ensure_starting_grant(user_id)
         balance = Economy.balance(user_id)
 
-        Helper.respond(interaction, MatchEmbed.amount_modal(match_id, side, balance))
+        label =
+          case Integer.parse(match_id) do
+            {id, ""} -> Betting.get_match(id) |> then(&(&1 && Betting.side_label(&1, side)))
+            _ -> nil
+          end
+
+        Helper.respond(interaction, MatchEmbed.amount_modal(match_id, side, balance, label))
 
       _ ->
         Helper.reply_ephemeral(interaction, "Unknown button.")
@@ -66,10 +72,17 @@ defmodule DdbmDiscord.BetInteractions do
       case parse_amount(extract_amount(interaction)) do
         {:ok, amount} ->
           case Betting.place_bet(match, user_id, side, amount) do
-            {:ok, _bet} ->
+            {:ok, bet} ->
+              estimate =
+                id
+                |> Betting.get_match()
+                |> Betting.potential_payout(bet)
+
               Helper.reply_ephemeral(
                 interaction,
-                "✅ Bet **#{amount}** on **#{String.upcase(side)}** for match ##{match.id}."
+                "✅ Bet **#{amount}** on **#{Betting.side_label(match, side)}** for match ##{match.id}.\n" <>
+                  "If it wins you'd currently get **#{estimate.total}** back " <>
+                  "(#{estimate.winnings} winnings). This can grow as coins land on the other side."
               )
 
             {:error, reason} ->

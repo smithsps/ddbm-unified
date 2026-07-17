@@ -17,7 +17,7 @@ defmodule Ddbm.BettingTest do
         created_by: creator,
         subject_discord_id: Keyword.get(opts, :subject),
         locks_in_minutes: Keyword.get(opts, :locks_in_minutes),
-        track_result: Keyword.get(opts, :track_result, false)
+        type: Keyword.get(opts, :type, "prop")
       })
 
     match
@@ -56,7 +56,7 @@ defmodule Ddbm.BettingTest do
     end
 
     test "tracked matches require a linked subject with synced puuids" do
-      attrs = %{guild_id: @guild, title: "tracked", created_by: "creator", track_result: true}
+      attrs = %{guild_id: @guild, title: "tracked", created_by: "creator", type: "league"}
       assert {:error, :tracking_requires_subject} = Betting.open_match(attrs)
 
       assert {:error, :subject_not_linked} =
@@ -87,13 +87,87 @@ defmodule Ddbm.BettingTest do
                |> Map.put(:locks_in_minutes, 6)
                |> Betting.open_match()
     end
+
+    test "league type generates a title, tracks, and rejects labels" do
+      riot_link!("subject", "Alice", "puuid-alice")
+
+      assert {:ok, match} =
+               Betting.open_match(%{
+                 type: "league",
+                 guild_id: @guild,
+                 created_by: "creator",
+                 subject_discord_id: "subject"
+               })
+
+      assert %{type: "league", auto_status: "searching", option_win_label: nil} = match
+      assert match.title == "subject's next game"
+
+      assert {:error, :labels_not_allowed} =
+               Betting.open_match(%{
+                 type: "league",
+                 guild_id: @guild,
+                 created_by: "other",
+                 subject_discord_id: "subject",
+                 option_win_label: "YES"
+               })
+    end
+
+    test "prop labels default, trim custom values, and validate pairs" do
+      default = open_match("creator")
+      assert %{type: "prop", option_win_label: "YES", option_lose_label: "NO"} = default
+      assert default.auto_status == nil
+
+      assert {:ok, custom} =
+               Betting.open_match(%{
+                 type: "prop",
+                 guild_id: @guild,
+                 title: "Who wins?",
+                 created_by: "other",
+                 option_win_label: " Simon ",
+                 option_lose_label: " Vougz "
+               })
+
+      assert %{option_win_label: "Simon", option_lose_label: "Vougz"} = custom
+      assert Betting.side_label(custom, "win") == "Simon"
+      assert Betting.side_label(custom, "lose") == "Vougz"
+
+      base = %{type: "prop", guild_id: @guild, title: "x", created_by: "third"}
+      assert {:error, :invalid_labels} = Betting.open_match(Map.put(base, :option_win_label, "A"))
+
+      assert {:error, :invalid_labels} =
+               Betting.open_match(
+                 Map.merge(base, %{option_win_label: "Same", option_lose_label: "same"})
+               )
+
+      assert {:error, %Ecto.Changeset{valid?: false}} =
+               Betting.open_match(
+                 Map.merge(base, %{
+                   option_win_label: String.duplicate("a", 21),
+                   option_lose_label: "B"
+                 })
+               )
+    end
+
+    test "rejects bad types and side labels fall back for legacy matches" do
+      assert {:error, :invalid_type} =
+               Betting.open_match(%{
+                 type: "other",
+                 guild_id: @guild,
+                 title: "x",
+                 created_by: "c"
+               })
+
+      legacy = %Ddbm.Betting.Match{}
+      assert Betting.side_label(legacy, "win") == "WIN"
+      assert Betting.side_label(legacy, "lose") == "LOSE"
+    end
   end
 
   describe "tracked Riot correlation" do
     setup do
       riot_link!("subject", "Subject", "puuid-subject")
 
-      %{match: open_match("creator", subject: "subject", track_result: true)}
+      %{match: open_match("creator", subject: "subject", type: "league")}
     end
 
     test "attach_riot_match transitions searching to awaiting_result", %{match: match} do
@@ -229,30 +303,119 @@ defmodule Ddbm.BettingTest do
   describe "compute_payouts/2 (pure math)" do
     defp bet(id, user, side, amount), do: %{id: id, user_id: user, side: side, amount: amount}
 
-    test "balanced two-sided match, cap does not bind" do
-      bets = [bet(1, "a", "win", 100), bet(2, "b", "lose", 100)]
+    test "contested pot is split pro-rata without clamps" do
+      bets = [
+        bet(1, "alice", "win", 200),
+        bet(2, "bob", "win", 50),
+        bet(3, "carol", "win", 10),
+        bet(4, "loser", "lose", 390)
+      ]
 
-      %{winners: [w], winning_stakes: ws, losing_stakes: ls, allowed_winnings: allowed} =
-        Betting.compute_payouts(bets, "win")
+      result = Betting.compute_payouts(bets, "win")
 
-      assert ws == 100
-      assert ls == 100
-      assert allowed == 100
-      assert w.winnings == 100
-      assert w.total == 200
+      assert result.winning_stakes == 260
+      assert result.losing_stakes == 390
+
+      assert Enum.map(result.winners, &{&1.bet.user_id, &1.winnings, &1.total}) == [
+               {"alice", 300, 500},
+               {"bob", 75, 125},
+               {"carol", 15, 25}
+             ]
+
+      assert %{pool_delta: 0, pool_draw: 0, minted: 0} = result
     end
 
-    test "one-sided pile-on scales pro-rata to the exposure cap" do
-      # 5 x 250 on the winner, nothing opposite. Default exposure cap 500.
-      bets = for i <- 1..5, do: bet(i, "u#{i}", "win", 250)
+    test "solo 100-stake winner receives the 100 house-match floor" do
+      result = Betting.compute_payouts([bet(1, "alice", "win", 100)], "win")
 
-      %{winners: winners, winning_stakes: ws, allowed_winnings: allowed} =
-        Betting.compute_payouts(bets, "win")
+      assert [%{winnings: 100, total: 200}] = result.winners
+      assert %{pool_delta: 0, pool_draw: 0, minted: 100} = result
+    end
 
-      assert ws == 1250
-      assert allowed == 500
-      assert Enum.all?(winners, &(&1.winnings == 100))
-      assert Enum.all?(winners, &(&1.total == 350))
+    test "solo 500-stake winner's house-match floor is capped at 100" do
+      result = Betting.compute_payouts([bet(1, "alice", "win", 500)], "win")
+
+      assert [%{winnings: 100, total: 600}] = result.winners
+      assert %{pool_delta: 0, pool_draw: 0, minted: 100} = result
+    end
+
+    test "solo 40-stake winner receives a 40 house match, not a flat 100" do
+      result = Betting.compute_payouts([bet(1, "alice", "win", 40)], "win")
+
+      assert [%{winnings: 40, total: 80}] = result.winners
+      assert %{pool_delta: 0, pool_draw: 0, minted: 40} = result
+    end
+
+    test "5x ceiling sends the unclaimed pot to the pool" do
+      bets = [bet(1, "alice", "win", 20), bet(2, "loser", "lose", 500)]
+      result = Betting.compute_payouts(bets, "win")
+
+      assert [%{winnings: 100, total: 120}] = result.winners
+      assert %{pool_delta: 400, pool_draw: 0, minted: 0} = result
+    end
+
+    test "tiny-stake winner is limited to 5x their stake" do
+      bets = [bet(1, "alice", "win", 1), bet(2, "loser", "lose", 500)]
+      result = Betting.compute_payouts(bets, "win")
+
+      assert [%{winnings: 5, total: 6}] = result.winners
+      assert %{pool_delta: 495, pool_draw: 0, minted: 0} = result
+    end
+
+    test "pile-on winners each receive their individual house-match floor" do
+      bets = [
+        bet(1, "alice", "win", 100),
+        bet(2, "bob", "win", 100),
+        bet(3, "loser", "lose", 10)
+      ]
+
+      result = Betting.compute_payouts(bets, "win")
+
+      assert Enum.map(result.winners, & &1.winnings) == [100, 100]
+      assert %{pool_delta: 0, pool_draw: 0, minted: 190} = result
+    end
+
+    test "the pool funds a house top-up before coins are minted" do
+      result = Betting.compute_payouts([bet(1, "alice", "win", 100)], "win", 60)
+
+      assert [%{winnings: 100, total: 200}] = result.winners
+      assert %{pool_delta: -60, pool_draw: 60, minted: 40} = result
+    end
+
+    test "the floor can bind for a small winner but not a large winner" do
+      bets = [
+        bet(1, "large", "win", 300),
+        bet(2, "small", "win", 10),
+        bet(3, "loser", "lose", 155)
+      ]
+
+      result = Betting.compute_payouts(bets, "win")
+
+      assert Enum.map(result.winners, &{&1.bet.user_id, &1.winnings}) == [
+               {"large", 150},
+               {"small", 10}
+             ]
+
+      # Capped shares are 150 + 5; only the small winner needs a 5-coin top-up.
+      assert Enum.sum(Enum.map(result.winners, & &1.winnings)) == 155 + result.minted
+      assert %{pool_delta: 0, pool_draw: 0, minted: 5} = result
+    end
+
+    test "signed pool accounting conserves coins across floors, ceilings, and remainders" do
+      cases = [
+        {[bet(1, "a", "win", 100)], 0},
+        {[bet(1, "a", "win", 100)], 60},
+        {[bet(1, "a", "win", 20), bet(2, "b", "lose", 500)], 0},
+        {[bet(1, "a", "win", 3), bet(2, "b", "win", 3), bet(3, "c", "lose", 5)], 0}
+      ]
+
+      for {bets, pool_balance} <- cases do
+        result = Betting.compute_payouts(bets, "win", pool_balance)
+        winnings = Enum.sum(Enum.map(result.winners, & &1.winnings))
+
+        assert result.losing_stakes + result.minted == winnings + result.pool_delta
+        assert result.pool_draw <= pool_balance
+      end
     end
 
     test "no winners: everyone loses, nothing paid" do
@@ -266,20 +429,12 @@ defmodule Ddbm.BettingTest do
       assert %{winners: [], losers: []} = Betting.compute_payouts([], "win")
     end
 
-    test "indivisible remainders are not minted" do
-      # Shrink the exposure cap to force a fractional split.
-      prev = Application.get_env(:ddbm, Ddbm.Economy, [])
-      Application.put_env(:ddbm, Ddbm.Economy, Keyword.put(prev, :match_exposure_cap, 10))
-      on_exit(fn -> Application.put_env(:ddbm, Ddbm.Economy, prev) end)
+    test "indivisible pot remainders flow into the pool" do
+      bets = [bet(1, "a", "win", 3), bet(2, "b", "win", 3), bet(3, "c", "lose", 5)]
+      result = Betting.compute_payouts(bets, "win")
 
-      # winners 5+5+5 = 15 on win, no losers -> allowed = min(15, 0+10) = 10.
-      bets = [bet(1, "a", "win", 5), bet(2, "b", "win", 5), bet(3, "c", "win", 5)]
-      %{winners: winners, allowed_winnings: allowed} = Betting.compute_payouts(bets, "win")
-
-      assert allowed == 10
-      # floor(5 * 10 / 15) = 3 each; total minted 9 < 10 (remainder burned).
-      assert Enum.all?(winners, &(&1.winnings == 3))
-      assert Enum.sum(Enum.map(winners, & &1.winnings)) == 9
+      assert Enum.map(result.winners, & &1.winnings) == [3, 3]
+      assert %{pool_delta: 1, pool_draw: 0, minted: 2} = result
     end
   end
 
@@ -356,6 +511,45 @@ defmodule Ddbm.BettingTest do
     end
   end
 
+  describe "admin_resolve_match/3" do
+    setup do
+      previous = Application.get_env(:ddbm_web, :admin_discord_ids)
+      Application.put_env(:ddbm_web, :admin_discord_ids, "admin")
+      on_exit(fn -> Application.put_env(:ddbm_web, :admin_discord_ids, previous) end)
+    end
+
+    test "a staked admin resolves immediately and is recorded as both actors" do
+      match = open_match("creator")
+      {:ok, _} = Betting.place_bet(match, "admin", "win", 100)
+      {:ok, _} = Betting.place_bet(match, "loser", "lose", 100)
+
+      assert {:ok, :resolved, resolved} = Betting.admin_resolve_match(match, "win", "admin")
+      assert %{state: "resolved", resolved_by: "admin", confirmed_by: "admin"} = resolved
+      assert Economy.balance("admin") == 600
+    end
+
+    test "rejects non-admins, resolved matches, and invalid outcomes" do
+      match = open_match("creator")
+      assert {:error, :unauthorized} = Betting.admin_resolve_match(match, "win", "creator")
+      assert {:error, :invalid_outcome} = Betting.admin_resolve_match(match, "draw", "admin")
+      {:ok, :resolved, resolved} = Betting.admin_resolve_match(match, "win", "admin")
+      assert {:error, :not_resolvable} = Betting.admin_resolve_match(resolved, "win", "admin")
+    end
+
+    test "force-settles a pending match with the admin's chosen outcome" do
+      match = open_match("creator")
+      {:ok, _} = Betting.place_bet(match, "creator", "win", 100)
+      {:ok, _} = Betting.place_bet(match, "winner", "lose", 100)
+      {:ok, :pending_confirmation, pending} = Betting.resolve_match(match, "win", "creator")
+
+      assert {:ok, :resolved, resolved} =
+               Betting.admin_resolve_match(pending, "lose", "admin")
+
+      assert resolved.outcome == "lose"
+      assert Economy.balance("winner") == 600
+    end
+  end
+
   describe "auto_lock_due_matches/0" do
     test "locks open matches whose lock time has passed and leaves others open" do
       due = open_match("creator", locks_in_minutes: -1)
@@ -409,6 +603,21 @@ defmodule Ddbm.BettingTest do
       assert match.riot_game_id == "g-100"
       assert match.riot_match_id == "NA1_g-100"
       assert DateTime.compare(match.locks_at, DateTime.utc_now()) == :gt
+    end
+
+    test "persists champion ids on subjects" do
+      {:ok, match} =
+        Betting.open_auto_match(%{
+          guild_id: @guild,
+          title: "Champion market",
+          riot_game_id: "champion-game",
+          locks_at: DateTime.add(DateTime.utc_now(), 300, :second),
+          subjects: [
+            %{discord_user_id: "subject", display_name: "Alice", champion_id: 64}
+          ]
+        })
+
+      assert [%{champion_id: 64}] = match.subjects
     end
 
     test "has no per-creator cap, but dedupes on riot_game_id" do
@@ -485,9 +694,9 @@ defmodule Ddbm.BettingTest do
   end
 
   describe "compute_payouts/3 with an overflow pool" do
-    defp cap!(value) do
+    defp payout_config!(overrides) do
       prev = Application.get_env(:ddbm, Ddbm.Economy, [])
-      Application.put_env(:ddbm, Ddbm.Economy, Keyword.put(prev, :match_exposure_cap, value))
+      Application.put_env(:ddbm, Ddbm.Economy, Keyword.merge(prev, overrides))
       on_exit(fn -> Application.put_env(:ddbm, Ddbm.Economy, prev) end)
     end
 
@@ -496,7 +705,7 @@ defmodule Ddbm.BettingTest do
 
       result = Betting.compute_payouts(bets, "win", 0)
       assert result == Betting.compute_payouts(bets, "win")
-      assert %{pool_delta: 0, pool_draw: 0, minted: 0, allowed_winnings: 100} = result
+      assert %{pool_delta: 0, pool_draw: 0, minted: 0} = result
     end
 
     test "no winners: losing stakes flow into the pool instead of burning" do
@@ -507,51 +716,47 @@ defmodule Ddbm.BettingTest do
     end
 
     test "surplus losing stakes deposit into the pool" do
-      bets = [bet(1, "a", "win", 100), bet(2, "b", "lose", 250)]
+      bets = [bet(1, "a", "win", 20), bet(2, "b", "lose", 250)]
 
       %{winners: [w], pool_delta: delta, pool_draw: 0, minted: 0} =
         Betting.compute_payouts(bets, "win", 0)
 
-      # Winner is fully matched (100); the unpaid 150 of losing stakes pools.
+      # The 5x ceiling limits winnings to 100; the other 150 coins enter the pool.
       assert w.winnings == 100
       assert delta == 150
     end
 
-    test "the pool raises allowed winnings and funds shortfall before minting" do
-      # ws = 750, no losers, pool 100, cap 500 -> allowed = 600.
+    test "the pool funds per-winner house floors before minting" do
       bets = for i <- 1..3, do: bet(i, "u#{i}", "win", 250)
 
-      %{winners: winners, allowed_winnings: 600, pool_draw: 100, minted: 500, pool_delta: -100} =
+      %{winners: winners, pool_draw: 100, minted: 200, pool_delta: -100} =
         Betting.compute_payouts(bets, "win", 100)
 
-      assert Enum.all?(winners, &(&1.winnings == 200))
+      assert Enum.all?(winners, &(&1.winnings == 100))
     end
 
-    test "minting stays capped at the exposure cap once the pool is drained" do
-      cap!(50)
+    test "configured house floor and payout multiple drive the calculation" do
+      payout_config!(house_match_per_person: 50, max_payout_multiple: 2)
       bets = [bet(1, "a", "win", 250)]
 
-      %{winners: [w], pool_draw: 30, minted: 50, pool_delta: -30} =
+      %{winners: [w], pool_draw: 30, minted: 20, pool_delta: -30} =
         Betting.compute_payouts(bets, "win", 30)
 
-      # allowed = min(250, 0 + 30 + 50) = 80.
-      assert w.winnings == 80
+      assert w.winnings == 50
     end
 
     test "flooring remainders land in the pool" do
-      cap!(0)
-      # ws = 6, losers 5 -> allowed 5; each winner floors to 2; remainder 1 pools.
       bets = [bet(1, "a", "win", 3), bet(2, "b", "win", 3), bet(3, "c", "lose", 5)]
 
-      assert %{pool_delta: 1, pool_draw: 0, minted: 0} = Betting.compute_payouts(bets, "win", 0)
+      assert %{pool_delta: 1, pool_draw: 0, minted: 2} = Betting.compute_payouts(bets, "win", 0)
     end
   end
 
   describe "overflow pool end-to-end (pay_out transaction)" do
     test "surplus deposits into the pool, then funds a later shortfall in the same guild" do
-      # Match 1: winner matched 100, surplus 100 of losing stakes -> pool.
+      # Match 1: the winner's 5x ceiling leaves 100 losing coins for the pool.
       m1 = open_match("creator")
-      {:ok, _} = Betting.place_bet(m1, "alice", "win", 100)
+      {:ok, _} = Betting.place_bet(m1, "alice", "win", 20)
       {:ok, _} = Betting.place_bet(m1, "bob", "lose", 200)
       {:ok, :resolved, _} = Betting.resolve_match(m1, "win", "creator")
 
@@ -566,18 +771,13 @@ defmodule Ddbm.BettingTest do
       assert deposit.amount == 100
       assert deposit.ref_id == "match:#{m1.id}"
 
-      # Match 2: one-sided winner; shrink the cap so the pool must contribute.
-      prev = Application.get_env(:ddbm, Ddbm.Economy, [])
-      Application.put_env(:ddbm, Ddbm.Economy, Keyword.put(prev, :match_exposure_cap, 50))
-      on_exit(fn -> Application.put_env(:ddbm, Ddbm.Economy, prev) end)
-
+      # Match 2: a one-sided 250 stake gets a 100 floor, funded by the pool.
       m2 = open_match("creator")
       {:ok, _} = Betting.place_bet(m2, "charlie", "win", 250)
       {:ok, :resolved, _} = Betting.resolve_match(m2, "win", "creator")
 
-      # allowed = min(250, 0 + 100 pool + 50 cap) = 150; pool fully drained.
       assert Economy.pool_balance(@guild) == 0
-      assert Economy.balance("charlie") == 500 - 250 + 250 + 150
+      assert Economy.balance("charlie") == 500 - 250 + 250 + 100
 
       withdrawal =
         Repo.get_by(LedgerEntry,
@@ -591,7 +791,7 @@ defmodule Ddbm.BettingTest do
 
     test "pools are per guild" do
       m1 = open_match("creator")
-      {:ok, _} = Betting.place_bet(m1, "alice", "win", 100)
+      {:ok, _} = Betting.place_bet(m1, "alice", "win", 20)
       {:ok, _} = Betting.place_bet(m1, "bob", "lose", 200)
       {:ok, :resolved, _} = Betting.resolve_match(m1, "win", "creator")
       assert Economy.pool_balance(@guild) == 100
@@ -608,7 +808,7 @@ defmodule Ddbm.BettingTest do
 
     test "a rejected re-resolution mints no extra pool entries" do
       match = open_match("creator")
-      {:ok, _} = Betting.place_bet(match, "alice", "win", 100)
+      {:ok, _} = Betting.place_bet(match, "alice", "win", 20)
       {:ok, _} = Betting.place_bet(match, "bob", "lose", 200)
       {:ok, :resolved, resolved} = Betting.resolve_match(match, "win", "creator")
 

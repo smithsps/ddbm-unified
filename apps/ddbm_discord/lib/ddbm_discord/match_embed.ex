@@ -39,8 +39,7 @@ defmodule DdbmDiscord.MatchEmbed do
       fields: [
         %{name: "Market status", value: status_line(match), inline: false},
         side_field("win", win_bets, match),
-        side_field("lose", lose_bets, match),
-        activity_field(bets)
+        side_field("lose", lose_bets, match)
       ],
       footer: %{text: footer_text(match)}
     }
@@ -54,12 +53,12 @@ defmodule DdbmDiscord.MatchEmbed do
     else
       [
         ActionRow.action_row([
-          Button.interaction_button("✅ Bet WIN", "bet:#{match.id}:win",
-            style: ButtonStyle.success()
-          ),
-          Button.interaction_button("❌ Bet LOSE", "bet:#{match.id}:lose",
-            style: ButtonStyle.danger()
-          )
+          Button.interaction_button(
+            "✅ Bet #{Betting.side_label(match, "win")}",
+            "bet:#{match.id}:win", style: ButtonStyle.success()),
+          Button.interaction_button(
+            "❌ Bet #{Betting.side_label(match, "lose")}",
+            "bet:#{match.id}:lose", style: ButtonStyle.danger())
         ])
       ]
     end
@@ -80,8 +79,8 @@ defmodule DdbmDiscord.MatchEmbed do
   end
 
   @doc "Builds the modal shown after a Bet WIN/LOSE button click."
-  def amount_modal(match_id, side, balance \\ nil) do
-    side_label = if side == "win", do: "WIN", else: "LOSE"
+  def amount_modal(match_id, side, balance \\ nil, label \\ nil) do
+    label = label || if(side == "win", do: "WIN", else: "LOSE")
 
     placeholder =
       if is_integer(balance), do: "Available balance: #{balance}", else: "e.g. 100"
@@ -90,7 +89,7 @@ defmodule DdbmDiscord.MatchEmbed do
       type: 9,
       data: %{
         custom_id: "betmodal:#{match_id}:#{side}",
-        title: "Match ##{match_id} • #{side_label}",
+        title: "Match ##{match_id} • #{label}",
         components: [
           ActionRow.action_row(
             TextInput.text_input("Amount (coins)", @amount_input_id,
@@ -154,7 +153,7 @@ defmodule DdbmDiscord.MatchEmbed do
   defp status_line(%Match{state: "locked"} = match) do
     cond do
       Betting.pending_confirmation?(match) ->
-        "🟡 **#{String.upcase(match.outcome)}** reported • awaiting confirmation"
+        "🟡 **#{Betting.side_label(match, match.outcome)}** reported • awaiting confirmation"
 
       match.auto_status == "awaiting_result" ->
         "⏳ **GAME ENDED** • awaiting Riot result"
@@ -170,8 +169,8 @@ defmodule DdbmDiscord.MatchEmbed do
     end
   end
 
-  defp status_line(%Match{state: "resolved", outcome: outcome}),
-    do: "🏁 **RESOLVED • #{String.upcase(outcome)}**"
+  defp status_line(%Match{state: "resolved", outcome: outcome} = match),
+    do: "🏁 **RESOLVED • #{Betting.side_label(match, outcome)}**"
 
   defp status_line(%Match{state: "canceled"}), do: "🚫 **CANCELED** • all bets refunded"
 
@@ -188,58 +187,47 @@ defmodule DdbmDiscord.MatchEmbed do
     count = length(bets)
     label = side_label(side, match)
 
-    names =
-      case bets do
-        [] ->
-          "_Be the first on this side_"
-
-        _ ->
-          bets
-          |> Enum.sort_by(& &1.amount, :desc)
-          |> Enum.take(@max_visible_bettors)
-          |> Enum.map(fn bet ->
-            "• #{display_name(bet.user_id, match.guild_id)} — **#{bet.amount}** 🪙"
-          end)
-          |> append_hidden_count(count)
-          |> Enum.join("\n")
+    value =
+      cond do
+        bets == [] and betting_open?(match) -> "_Be the first on this side_"
+        bets == [] -> "_No bets_"
+        betting_open?(match) -> "_Bettors revealed at lock_"
+        true -> bettor_lines(bets, count, match)
       end
 
-    %{name: "#{label} • #{total} 🪙 • #{bet_count(count)}", value: names, inline: true}
+    %{name: "#{label} • #{total} 🪙 • #{bet_count(count)}", value: value, inline: true}
   end
 
-  defp side_label(side, %{state: "resolved", outcome: side}),
-    do: "🏆 #{String.upcase(side)} • WINNER"
+  defp betting_open?(%Match{state: "open"} = match), do: not Betting.locked?(match)
+  defp betting_open?(%Match{}), do: false
 
-  defp side_label("win", _match), do: "✅ WIN"
-  defp side_label("lose", _match), do: "❌ LOSE"
+  defp bettor_lines(bets, count, match) do
+    bets
+    |> Enum.sort_by(& &1.amount, :desc)
+    |> Enum.take(@max_visible_bettors)
+    |> Enum.map(fn bet ->
+      "• #{display_name(bet.user_id, match.guild_id)} — **#{bet.amount}**"
+    end)
+    |> append_hidden_count(count)
+    |> Enum.join("\n")
+  end
+
+  defp side_label(side, %{state: "resolved", outcome: side} = match),
+    do: "🏆 #{Betting.side_label(match, side)} • WINNER"
+
+  defp side_label("win", match), do: "✅ #{Betting.side_label(match, "win")}"
+  defp side_label("lose", match), do: "❌ #{Betting.side_label(match, "lose")}"
 
   defp append_hidden_count(lines, count) when count > @max_visible_bettors,
     do: lines ++ ["_…and #{count - @max_visible_bettors} more_"]
 
   defp append_hidden_count(lines, _count), do: lines
 
-  defp activity_field(bets) do
-    total = bets |> Enum.map(& &1.amount) |> Enum.sum()
-    count = length(bets)
-
-    %{
-      name: "📊 Market activity",
-      value: "**#{total} coins** staked • **#{bet_count(count)}**",
-      inline: false
-    }
-  end
-
   defp bet_count(1), do: "1 bet"
   defp bet_count(count), do: "#{count} bets"
 
   defp footer_text(%Match{} = match) do
-    case Ddbm.Economy.pool_balance(match.guild_id) do
-      0 ->
-        "Market ##{match.id} • One bet per person • Returns depend on the final pool"
-
-      pool ->
-        "Market ##{match.id} • House pool: #{pool} coins • Returns depend on the final pool"
-    end
+    "Market ##{match.id} • One bet per person • House matches up to #{Ddbm.Economy.Config.house_match_per_person()} • Win up to #{Ddbm.Economy.Config.max_payout_multiple()}× from the other side"
   end
 
   defp display_name(discord_id, guild_id) do

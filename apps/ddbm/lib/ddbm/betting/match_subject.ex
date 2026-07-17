@@ -10,6 +10,7 @@ defmodule Ddbm.Betting.MatchSubject do
     field :display_name, :string
     field :platform_id, :string
     field :team_id, :integer
+    field :champion_id, :integer
 
     belongs_to :match, Ddbm.Betting.Match
     timestamps(type: :utc_datetime)
@@ -23,7 +24,8 @@ defmodule Ddbm.Betting.MatchSubject do
       :puuid,
       :display_name,
       :platform_id,
-      :team_id
+      :team_id,
+      :champion_id
     ])
     |> validate_required([:match_id, :discord_user_id, :display_name])
     |> unique_constraint([:match_id, :discord_user_id])

@@ -14,6 +14,7 @@ defmodule Ddbm.Betting.Match do
   @states ~w(open locked resolved canceled)
   @outcomes ~w(win lose)
   @auto_statuses ~w(searching watching awaiting_result abandoned)
+  @types ~w(league prop)
 
   @type t :: %__MODULE__{}
 
@@ -43,6 +44,9 @@ defmodule Ddbm.Betting.Match do
     field :last_riot_poll_at, :utc_datetime
     field :riot_tracking_misses, :integer, default: 0
     field :auto_status, :string
+    field :type, :string, default: "prop"
+    field :option_win_label, :string
+    field :option_lose_label, :string
 
     has_many :bets, Ddbm.Betting.Bet
     has_many :subjects, Ddbm.Betting.MatchSubject
@@ -53,6 +57,7 @@ defmodule Ddbm.Betting.Match do
   def states, do: @states
   def outcomes, do: @outcomes
   def auto_statuses, do: @auto_statuses
+  def types, do: @types
 
   @doc false
   def create_changeset(match, attrs) do
@@ -72,11 +77,17 @@ defmodule Ddbm.Betting.Match do
       :riot_regional_route,
       :game_started_at,
       :next_riot_poll_at,
-      :auto_status
+      :auto_status,
+      :type,
+      :option_win_label,
+      :option_lose_label
     ])
     |> validate_required([:guild_id, :title, :created_by, :state, :locks_at])
     |> validate_inclusion(:state, @states)
     |> validate_inclusion(:auto_status, @auto_statuses)
+    |> validate_inclusion(:type, @types)
+    |> validate_length(:option_win_label, min: 1, max: 20)
+    |> validate_length(:option_lose_label, min: 1, max: 20)
     |> unique_constraint(:riot_game_id, name: :matches_riot_game_id_index)
   end
 

@@ -2,6 +2,7 @@ defmodule DdbmWeb.BettingLive do
   use DdbmWeb, :live_view
 
   alias Ddbm.{Betting, Economy, Discord}
+  alias Ddbm.Riot.Champions
 
   @impl true
   def mount(_params, _session, socket) do
@@ -49,7 +50,7 @@ defmodule DdbmWeb.BettingLive do
         {:ok, _bet} ->
           {:noreply,
            socket
-           |> put_flash(:info, "Bet placed: #{amount} on #{String.upcase(side)}.")
+           |> put_flash(:info, "Bet placed: #{amount} on #{Betting.side_label(match, side)}.")
            |> load_data()}
 
         {:error, reason} ->
@@ -59,6 +60,11 @@ defmodule DdbmWeb.BettingLive do
       _ ->
         {:noreply, put_flash(socket, :error, "Please pick a match and a positive whole amount.")}
     end
+  end
+
+  def handle_event("select_match", %{"bet" => params}, socket) do
+    labels = selected_labels(socket.assigns.open_matches, params["match_id"])
+    {:noreply, socket |> assign(:bet_form, to_form(params, as: :bet)) |> assign(labels)}
   end
 
   @impl true
@@ -92,6 +98,7 @@ defmodule DdbmWeb.BettingLive do
               for={@bet_form}
               id="bet-form"
               phx-submit="place_bet"
+              phx-change="select_match"
               class="grid grid-cols-1 sm:grid-cols-4 gap-3 items-end"
             >
               <div class="sm:col-span-2">
@@ -109,8 +116,8 @@ defmodule DdbmWeb.BettingLive do
               <div>
                 <label class="block text-xs font-medium text-base-content/60 mb-1">Side</label>
                 <select name="bet[side]" class="select select-bordered w-full">
-                  <option value="win">WIN</option>
-                  <option value="lose">LOSE</option>
+                  <option value="win">{@win_label}</option>
+                  <option value="lose">{@lose_label}</option>
                 </select>
               </div>
               <div>
@@ -184,15 +191,19 @@ defmodule DdbmWeb.BettingLive do
         class="mb-3 rounded-lg border border-primary/30 bg-primary/10 px-3 py-2 text-sm"
       >
         <span class="font-semibold">Your bet:</span>
-        {@match.your_bet.amount} on {String.upcase(@match.your_bet.side)} · estimated {@match.your_bet.estimated_total} total if it wins
+        {@match.your_bet.amount} on {@match.your_bet.label} · estimated {@match.your_bet.estimated_total} total if it wins
       </div>
       <div class="grid grid-cols-2 gap-3">
         <div class="p-3 rounded-lg bg-success/10">
-          <div class="text-xs font-medium text-success uppercase">✅ Win — {@match.win_total}</div>
+          <div class="text-xs font-medium text-success uppercase">
+            ✅ {@match.win_label} — {@match.win_total}
+          </div>
           <div class="text-xs text-base-content/70 mt-1 whitespace-pre-line">{@match.win_names}</div>
         </div>
         <div class="p-3 rounded-lg bg-error/10">
-          <div class="text-xs font-medium text-error uppercase">❌ Lose — {@match.lose_total}</div>
+          <div class="text-xs font-medium text-error uppercase">
+            ❌ {@match.lose_label} — {@match.lose_total}
+          </div>
           <div class="text-xs text-base-content/70 mt-1 whitespace-pre-line">{@match.lose_names}</div>
         </div>
       </div>
@@ -230,7 +241,14 @@ defmodule DdbmWeb.BettingLive do
     open_matches =
       active
       |> Enum.filter(&(&1.state == "open" and not Betting.locked?(&1)))
-      |> Enum.map(&%{id: &1.id, title: &1.title})
+      |> Enum.map(
+        &%{
+          id: &1.id,
+          title: &1.title,
+          win_label: Betting.side_label(&1, "win"),
+          lose_label: Betting.side_label(&1, "lose")
+        }
+      )
 
     default_match_id = open_matches |> List.first() |> then(&(&1 && to_string(&1.id)))
 
@@ -238,6 +256,7 @@ defmodule DdbmWeb.BettingLive do
     |> assign(:balance, Economy.balance(user_id))
     |> assign(:pool_balance, Economy.pool_balance(guild_id))
     |> assign(:open_matches, open_matches)
+    |> assign(selected_labels(open_matches, default_match_id))
     |> assign(
       :bet_form,
       to_form(%{"match_id" => default_match_id, "side" => "win", "amount" => ""}, as: :bet)
@@ -261,6 +280,7 @@ defmodule DdbmWeb.BettingLive do
         %{
           id: user_bet.id,
           side: user_bet.side,
+          label: Betting.side_label(match, user_bet.side),
           amount: user_bet.amount,
           estimated_total: estimate.total
         }
@@ -270,16 +290,10 @@ defmodule DdbmWeb.BettingLive do
       id: match.id,
       title: match.title,
       creator_name: display_name(match.created_by, guild_id),
-      subject_names:
-        match
-        |> Betting.subject_discord_ids()
-        |> Enum.map(&display_name(&1, guild_id))
-        |> Enum.join(" & ")
-        |> case do
-          "" -> nil
-          names -> names
-        end,
+      subject_names: subject_names(match, guild_id),
       subject_count: length(Betting.subject_discord_ids(match)),
+      win_label: Betting.side_label(match, "win"),
+      lose_label: Betting.side_label(match, "lose"),
       win_total: sum_amounts(win_bets),
       lose_total: sum_amounts(lose_bets),
       win_names: names(win_bets, guild_id),
@@ -291,6 +305,43 @@ defmodule DdbmWeb.BettingLive do
   end
 
   defp sum_amounts(bets), do: bets |> Enum.map(& &1.amount) |> Enum.sum()
+
+  defp selected_labels(matches, id) do
+    case Enum.find(matches, &(to_string(&1.id) == to_string(id))) do
+      nil -> %{win_label: "WIN", lose_label: "LOSE"}
+      match -> %{win_label: match.win_label, lose_label: match.lose_label}
+    end
+  end
+
+  defp subject_names(%{subjects: subjects} = match, guild_id) when is_list(subjects) do
+    case subjects do
+      [] -> legacy_subject_names(match, guild_id)
+      subjects -> subjects |> Enum.map(&subject_name(&1, guild_id)) |> Enum.join(" & ")
+    end
+  end
+
+  defp subject_names(match, guild_id), do: legacy_subject_names(match, guild_id)
+
+  defp subject_name(subject, guild_id) do
+    name =
+      Discord.get_display_name(subject.discord_user_id, guild_id) || subject.display_name ||
+        "User #{subject.discord_user_id}"
+
+    if subject.champion_id,
+      do: "#{name} (#{Champions.display_name(subject.champion_id)})",
+      else: name
+  end
+
+  defp legacy_subject_names(match, guild_id) do
+    match
+    |> Betting.subject_discord_ids()
+    |> Enum.map(&display_name(&1, guild_id))
+    |> Enum.join(" & ")
+    |> case do
+      "" -> nil
+      names -> names
+    end
+  end
 
   defp names([], _guild_id), do: "—"
 
@@ -312,8 +363,8 @@ defmodule DdbmWeb.BettingLive do
     if Betting.pending_confirmation?(match), do: "Pending confirm", else: "Locked"
   end
 
-  defp status_label(%{state: "resolved", outcome: outcome}),
-    do: "Resolved: #{String.upcase(outcome)}"
+  defp status_label(%{state: "resolved", outcome: outcome} = match),
+    do: "Resolved: #{Betting.side_label(match, outcome)}"
 
   defp status_label(%{state: "canceled"}), do: "Canceled"
 
@@ -336,7 +387,7 @@ defmodule DdbmWeb.BettingLive do
       :subject_must_bet_win -> "You can only bet on yourself to win."
       :already_bet -> "You've already placed a bet on this match."
       :insufficient_balance -> "You don't have enough coins for that bet."
-      :invalid_side -> "Pick win or lose."
+      :invalid_side -> "Pick one of the two options."
       _ -> "Could not place that bet."
     end
   end

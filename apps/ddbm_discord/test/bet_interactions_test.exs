@@ -81,7 +81,9 @@ defmodule DdbmDiscord.BetInteractionsTest do
       user_id = to_string(@bettor)
 
       expect_ephemeral_reply(fn content ->
-        assert content =~ "Bet **100** on **WIN** for match ##{match.id}"
+        assert content =~ "Bet **100** on **YES** for match ##{match.id}"
+        assert content =~ "currently get **200** back (100 winnings)"
+        assert content =~ "can grow as coins land on the other side"
       end)
 
       submit_amount(match, "win", @bettor, "100")

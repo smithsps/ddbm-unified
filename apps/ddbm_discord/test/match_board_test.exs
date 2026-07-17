@@ -34,16 +34,27 @@ defmodule DdbmDiscord.MatchBoardTest do
       {:ok, %{id: message_id}}
     end)
 
+    stub(DiscordApiMock, :delete_message, fn channel_id, message_id ->
+      send(test_pid, {:delete_message, channel_id, message_id})
+      {:ok}
+    end)
+
     :ok
   end
 
   test "posts on open, edits on bets, and announces winners on resolve" do
     {:ok, match} =
-      Betting.open_match(%{guild_id: "42", title: "ranked promos", created_by: "801"})
+      Betting.open_match(%{
+        guild_id: "42",
+        title: "ranked promos",
+        created_by: "801",
+        option_win_label: "Simon",
+        option_lose_label: "Vougz"
+      })
 
     assert_receive {:create_message, @channel_id, opts}, 2_000
     assert [embed] = opts[:embeds]
-    assert embed.footer.text == "Match ##{match.id}"
+    assert embed.footer.text =~ "Market ##{match.id}"
     assert [_buttons_row] = opts[:components]
 
     # The posted message id must be stored so later changes edit in place.
@@ -52,22 +63,23 @@ defmodule DdbmDiscord.MatchBoardTest do
     {:ok, _bet} = Betting.place_bet(match, "802", "win", 100)
     assert_receive {:edit_message, @channel_id, @message_id, edit_opts}, 2_000
     assert [embed] = edit_opts[:embeds]
-    assert Enum.any?(embed.fields, fn field -> field.name =~ "WIN — 100 coins" end)
+    assert Enum.any?(embed.fields, fn field -> field.name =~ "Simon • 100 🪙" end)
 
     {:ok, :resolved, _} = Betting.resolve_match(Betting.get_match(match.id), "win", "801")
 
     assert_receive {:edit_message, @channel_id, @message_id, resolved_opts}, 2_000
     assert [resolved_embed] = resolved_opts[:embeds]
     assert resolved_opts[:components] == []
-    assert resolved_embed.fields |> List.last() |> Map.fetch!(:value) =~ "Resolved"
+    assert resolved_embed.fields |> List.first() |> Map.fetch!(:value) =~ "RESOLVED"
 
     # One-sided pile-on: 802 gets stake (100) + capped winnings (100) back.
     assert_receive {:create_message, @channel_id, results_opts}, 2_000
-    assert results_opts[:content] =~ "resolved: **WIN**"
+    assert results_opts[:content] =~ "resolved: **Simon**"
+    refute results_opts[:content] =~ "resolved: **WIN**"
     assert results_opts[:content] =~ "<@802> +200 coins (stake 100 + 100)"
   end
 
-  test "matches opened without bets still get a board that follows cancellation" do
+  test "settling a market nobody bet on deletes the embed and stays silent" do
     {:ok, match} = Betting.open_match(%{guild_id: "42", title: "duo queue", created_by: "801"})
 
     assert_receive {:create_message, @channel_id, _opts}, 2_000
@@ -75,9 +87,10 @@ defmodule DdbmDiscord.MatchBoardTest do
 
     {:ok, _} = Betting.cancel_match(Betting.get_match(match.id), "801")
 
-    assert_receive {:edit_message, @channel_id, @message_id, canceled_opts}, 2_000
-    assert [embed] = canceled_opts[:embeds]
-    assert embed.fields |> List.last() |> Map.fetch!(:value) =~ "Canceled"
+    assert_receive {:delete_message, @channel_id, @message_id}, 2_000
+    wait_until(fn -> Betting.get_match(match.id).discord_message_id == nil end)
+
+    refute_receive {:create_message, _, _}, 200
   end
 
   defp wait_until(fun, timeout \\ 2_000) do

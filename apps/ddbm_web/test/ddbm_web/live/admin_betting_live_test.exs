@@ -3,7 +3,7 @@ defmodule DdbmWeb.AdminBettingLiveTest do
 
   import Phoenix.LiveViewTest
 
-  alias Ddbm.{Accounts, Betting, Economy}
+  alias Ddbm.{Accounts, Betting, Economy, Riot}
 
   @admin_id "betting-admin"
   @guild_id "betting-admin-guild"
@@ -38,7 +38,7 @@ defmodule DdbmWeb.AdminBettingLiveTest do
 
     view
     |> form("#admin-market-form",
-      market: %{title: "Will the squad win?", subject_discord_id: "", locks_in: "10"}
+      market: %{title: "Will the squad win?", locks_in: "10"}
     )
     |> render_submit()
 
@@ -59,6 +59,49 @@ defmodule DdbmWeb.AdminBettingLiveTest do
     assert has_element?(view, "#admin-history-#{match.id}")
   end
 
+  test "admin creates a prop with custom labels", %{conn: conn} do
+    {:ok, view, _html} = live(conn, ~p"/admin/betting")
+
+    view
+    |> form("#admin-market-form",
+      market: %{
+        type: "prop",
+        title: "1v1?",
+        locks_in: "10",
+        option_win_label: "Simon",
+        option_lose_label: "Vougz"
+      }
+    )
+    |> render_submit()
+
+    [match] = Betting.list_active_matches(@guild_id)
+    assert %{option_win_label: "Simon", option_lose_label: "Vougz"} = match
+    assert has_element?(view, "#admin-match-#{match.id} button", "Resolve Simon")
+  end
+
+  test "admin creates a League market for a linked subject", %{conn: conn} do
+    {:ok, link} = Riot.upsert_link(%{discord_user_id: "league-subject", display_name: "Player"})
+
+    {:ok, _} =
+      Riot.create_account(link, %{
+        puuid: "league-puuid",
+        platform_id: "NA1",
+        regional_route: "AMERICAS"
+      })
+
+    {:ok, view, _html} = live(conn, ~p"/admin/betting")
+    render_change(form(view, "#admin-market-form", market: %{type: "league"}))
+
+    view
+    |> form("#admin-market-form",
+      market: %{type: "league", subject_discord_id: "league-subject", locks_in: "5"}
+    )
+    |> render_submit()
+
+    [match] = Betting.list_active_matches(@guild_id)
+    assert %{type: "league", auto_status: "searching", option_win_label: nil} = match
+  end
+
   test "admin resolves a market and payouts complete", %{conn: conn} do
     {:ok, match} =
       Betting.open_match(%{
@@ -67,7 +110,7 @@ defmodule DdbmWeb.AdminBettingLiveTest do
         created_by: "someone-else"
       })
 
-    {:ok, _} = Betting.place_bet(match, "winner", "win", 100)
+    {:ok, _} = Betting.place_bet(match, @admin_id, "win", 100)
     {:ok, _} = Betting.place_bet(match, "loser", "lose", 100)
     {:ok, view, _html} = live(conn, ~p"/admin/betting")
 
@@ -75,8 +118,22 @@ defmodule DdbmWeb.AdminBettingLiveTest do
     |> element("#admin-match-#{match.id} button[phx-value-action='resolve_win']")
     |> render_click()
 
-    assert %{state: "resolved", outcome: "win"} = Betting.get_match!(match.id)
-    assert Economy.balance("winner") == 600
+    assert %{state: "resolved", outcome: "win", confirmed_by: @admin_id} =
+             Betting.get_match!(match.id)
+
+    assert Economy.balance(@admin_id) == 600
+  end
+
+  test "resolve buttons remain available while confirmation is pending", %{conn: conn} do
+    {:ok, match} =
+      Betting.open_match(%{guild_id: @guild_id, title: "Pending", created_by: "creator"})
+
+    {:ok, _} = Betting.place_bet(match, "creator", "win", 50)
+    {:ok, :pending_confirmation, _} = Betting.resolve_match(match, "win", "creator")
+    {:ok, view, _html} = live(conn, ~p"/admin/betting")
+
+    assert has_element?(view, "#admin-match-#{match.id} button[phx-value-action='resolve_win']")
+    assert has_element?(view, "#admin-match-#{match.id} button[phx-value-action='resolve_lose']")
   end
 
   test "non-admin redirects", %{conn: conn} do

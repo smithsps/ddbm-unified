@@ -71,11 +71,39 @@ defmodule DdbmDiscord.MatchBoard do
   defp render(match, state) do
     channel_id = betting_channel_id()
 
-    if is_nil(channel_id) do
-      state
-    else
-      upsert_message(channel_id, match)
-      maybe_announce_result(channel_id, match, state)
+    cond do
+      is_nil(channel_id) ->
+        state
+
+      settled_without_bets?(match) ->
+        # Nobody bet: a resolved/canceled market is pure noise, so the embed is
+        # removed and no results message is posted.
+        remove_message(channel_id, match)
+        state
+
+      true ->
+        upsert_message(channel_id, match)
+        maybe_announce_result(channel_id, match, state)
+    end
+  end
+
+  defp settled_without_bets?(%{state: match_state, bets: bets})
+       when match_state in ["resolved", "canceled"],
+       do: (bets || []) == []
+
+  defp settled_without_bets?(_match), do: false
+
+  defp remove_message(_channel_id, %{discord_message_id: nil}), do: :ok
+
+  defp remove_message(channel_id, match) do
+    case DiscordApi.delete_message(channel_id, String.to_integer(match.discord_message_id)) do
+      {:error, error} ->
+        Logger.error(
+          "MatchBoard: failed to delete embed for match #{match.id}: #{inspect(error)}"
+        )
+
+      _ok ->
+        Betting.set_discord_message(match, %{discord_message_id: nil})
     end
   end
 
@@ -120,7 +148,7 @@ defmodule DdbmDiscord.MatchBoard do
   defp results_message(match) do
     winners = Enum.filter(match.bets || [], &(&1.status == "won"))
 
-    header = "🏁 **#{match.title}** resolved: **#{String.upcase(match.outcome)}**"
+    header = "🏁 **#{match.title}** resolved: **#{Betting.side_label(match, match.outcome)}**"
 
     if winners == [] do
       "#{header}\nNo winners this time."

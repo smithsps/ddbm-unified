@@ -182,6 +182,10 @@ defmodule Ddbm.Betting do
     end
   end
 
+  @doc "Display label for a side of this match (falls back to WIN/LOSE)."
+  def side_label(%Match{} = match, "win"), do: match.option_win_label || "WIN"
+  def side_label(%Match{} = match, "lose"), do: match.option_lose_label || "LOSE"
+
   ## Open
 
   @doc """
@@ -193,42 +197,53 @@ defmodule Ddbm.Betting do
   """
   def open_match(attrs) do
     created_by = attrs[:created_by]
+    type = attrs[:type] || "prop"
 
-    if count_active_matches(attrs[:guild_id], created_by) >= Config.max_open_matches_per_creator() do
-      {:error, :too_many_open_matches}
-    else
-      with {:ok, tracking} <- tracking_attrs(attrs),
-           {:ok, locks_in} <- match_locks_in(attrs, tracking) do
-        locks_at =
-          DateTime.utc_now()
-          |> DateTime.add(locks_in * 60, :second)
-          |> DateTime.truncate(:second)
+    cond do
+      type not in Match.types() ->
+        {:error, :invalid_type}
 
-        %Match{}
-        |> Match.create_changeset(%{
-          guild_id: to_string(attrs[:guild_id]),
-          title: attrs[:title],
-          subject_discord_id: attrs[:subject_discord_id] && to_string(attrs[:subject_discord_id]),
-          created_by: to_string(created_by),
-          state: "open",
-          locks_at: locks_at,
-          auto_status: tracking.auto_status
-        })
-        |> Repo.insert()
-        |> tap_ok(fn match -> notify(match.id, match.guild_id) end)
-      end
+      count_active_matches(attrs[:guild_id], created_by) >= Config.max_open_matches_per_creator() ->
+        {:error, :too_many_open_matches}
+
+      true ->
+        with {:ok, labels} <- label_attrs(type, attrs),
+             {:ok, tracking} <- tracking_attrs(type, attrs),
+             {:ok, locks_in} <- match_locks_in(attrs, tracking) do
+          locks_at =
+            DateTime.utc_now()
+            |> DateTime.add(locks_in * 60, :second)
+            |> DateTime.truncate(:second)
+
+          %Match{}
+          |> Match.create_changeset(%{
+            guild_id: to_string(attrs[:guild_id]),
+            title: match_title(type, attrs),
+            subject_discord_id:
+              attrs[:subject_discord_id] && to_string(attrs[:subject_discord_id]),
+            created_by: to_string(created_by),
+            state: "open",
+            locks_at: locks_at,
+            auto_status: tracking.auto_status,
+            type: type,
+            option_win_label: labels.win,
+            option_lose_label: labels.lose
+          })
+          |> Repo.insert()
+          |> tap_ok(fn match -> notify(match.id, match.guild_id) end)
+        end
     end
   end
 
-  defp tracking_attrs(%{track_result: true} = attrs) do
-    case {Ddbm.Riot.integration_available?(), attrs[:subject_discord_id]} do
-      {false, _} ->
-        {:error, :riot_unavailable}
-
-      {_, nil} ->
+  defp tracking_attrs("league", attrs) do
+    case {attrs[:subject_discord_id], Ddbm.Riot.integration_available?()} do
+      {nil, _} ->
         {:error, :tracking_requires_subject}
 
-      {_, subject_id} ->
+      {_, false} ->
+        {:error, :riot_unavailable}
+
+      {subject_id, true} ->
         case Ddbm.Riot.get_link_by_discord_id(subject_id) do
           nil ->
             {:error, :subject_not_linked}
@@ -246,7 +261,38 @@ defmodule Ddbm.Betting do
     end
   end
 
-  defp tracking_attrs(_attrs), do: {:ok, %{auto_status: nil, tracked?: false}}
+  defp tracking_attrs("prop", _attrs), do: {:ok, %{auto_status: nil, tracked?: false}}
+
+  defp label_attrs("league", attrs) do
+    if present?(attrs[:option_win_label]) or present?(attrs[:option_lose_label]),
+      do: {:error, :labels_not_allowed},
+      else: {:ok, %{win: nil, lose: nil}}
+  end
+
+  defp label_attrs("prop", attrs) do
+    win = trimmed(attrs[:option_win_label])
+    lose = trimmed(attrs[:option_lose_label])
+
+    cond do
+      is_nil(win) and is_nil(lose) -> {:ok, %{win: "YES", lose: "NO"}}
+      is_nil(win) or is_nil(lose) -> {:error, :invalid_labels}
+      String.downcase(win) == String.downcase(lose) -> {:error, :invalid_labels}
+      true -> {:ok, %{win: win, lose: lose}}
+    end
+  end
+
+  defp match_title("league", attrs) do
+    trimmed(attrs[:title]) ||
+      "#{Ddbm.Discord.get_display_name(attrs[:subject_discord_id], attrs[:guild_id]) || "User #{attrs[:subject_discord_id]}"}'s next game"
+  end
+
+  defp match_title("prop", attrs), do: trimmed(attrs[:title])
+
+  defp trimmed(value) when is_binary(value),
+    do: String.trim(value) |> then(&if(&1 == "", do: nil, else: &1))
+
+  defp trimmed(_), do: nil
+  defp present?(value), do: not is_nil(trimmed(value))
 
   defp match_locks_in(attrs, %{tracked?: true}) do
     locks_in = attrs[:locks_in_minutes] || Config.tracked_lock_deadline_minutes()
@@ -296,7 +342,8 @@ defmodule Ddbm.Betting do
           DateTime.utc_now()
           |> DateTime.truncate(:second)
           |> DateTime.add(Ddbm.Riot.Config.tracking_poll_seconds(), :second),
-        auto_status: "watching"
+        auto_status: "watching",
+        type: "league"
       })
 
     Ecto.Multi.new()
@@ -732,6 +779,23 @@ defmodule Ddbm.Betting do
   end
 
   @doc """
+  Resolves a match as an admin and pays out immediately, including a match
+  awaiting confirmation. Admin authority substitutes for the second party.
+
+  Returns `{:ok, :resolved, match}` or `{:error, reason}`.
+  """
+  def admin_resolve_match(%Match{} = match, outcome, actor) do
+    actor = to_string(actor)
+
+    cond do
+      outcome not in ["win", "lose"] -> {:error, :invalid_outcome}
+      not Admin.admin?(actor) -> {:error, :unauthorized}
+      match.state not in ["open", "locked"] -> {:error, :not_resolvable}
+      true -> pay_out(match, outcome, actor, actor)
+    end
+  end
+
+  @doc """
   Resolves a match with `outcome` on behalf of the system (Riot auto-betting).
   Bypasses actor checks and the pending-confirmation branch: the Riot result is
   authoritative. The in-transaction state re-guard in the payout keeps this
@@ -839,23 +903,21 @@ defmodule Ddbm.Betting do
   @doc """
   Pure payout computation. Given a list of bets (each with `:side`, `:amount`,
   `:user_id`, and `:id`), the winning `outcome`, and the guild's overflow
-  `pool_balance` (default 0, which reproduces the pool-less behavior exactly),
+  `pool_balance` (default 0),
   returns `%{winners: [%{bet:, winnings:, total:}], losers: [bet],
-  winning_stakes:, losing_stakes:, allowed_winnings:, pool_delta:, pool_draw:,
-  minted:}`.
+  winning_stakes:, losing_stakes:, pool_delta:, pool_draw:, minted:}`.
 
   - `winning_stakes` = sum of stakes on the winning side.
   - `losing_stakes` = sum of stakes on the losing side.
-  - `allowed_winnings = min(winning_stakes, losing_stakes + pool_balance +
-    match_exposure_cap)`.
-  - Per winner: `winnings = floor(stake * allowed_winnings / winning_stakes)`;
+  - Each winner's pro-rata share of losing stakes is capped at
+    `max_payout_multiple * stake`, without redistributing clipped shares.
+  - The house raises winnings to at least
+    `min(stake, house_match_per_person)` when the capped share is smaller;
     `total = stake + winnings`.
-  - `shortfall = max(0, paid - losing_stakes)` is funded pool-first:
-    `pool_draw = min(pool_balance, shortfall)`; only the rest is house-minted
-    (`minted = shortfall - pool_draw`).
-  - `pool_delta` is the signed net pool movement: surplus losing stakes and
-    flooring remainders flow in (`max(0, losing_stakes - paid)`); the pool draw
-    flows out.
+  - House top-ups are funded pool-first. `pool_draw` is the amount withdrawn
+    and `minted` is the remaining top-up after the pool is exhausted.
+  - `pool_delta` is the signed net pool movement: unused losing stakes flow in,
+    and the pool-funded portion of house top-ups flows out.
   - No winners: all losing stakes flow into the pool (`pool_delta =
     losing_stakes`) instead of being burned.
   """
@@ -870,33 +932,43 @@ defmodule Ddbm.Betting do
         losers: losers,
         winning_stakes: 0,
         losing_stakes: losing_stakes,
-        allowed_winnings: 0,
         pool_delta: losing_stakes,
         pool_draw: 0,
         minted: 0
       }
     else
-      allowed_winnings =
-        min(winning_stakes, losing_stakes + pool_balance + Config.match_exposure_cap())
-
       winner_payouts =
         Enum.map(winners, fn bet ->
-          winnings = div(bet.amount * allowed_winnings, winning_stakes)
-          %{bet: bet, winnings: winnings, total: bet.amount + winnings}
+          raw_share = div(bet.amount * losing_stakes, winning_stakes)
+          capped_share = min(raw_share, Config.max_payout_multiple() * bet.amount)
+          house_floor = min(bet.amount, Config.house_match_per_person())
+          winnings = max(capped_share, house_floor)
+
+          %{
+            bet: bet,
+            winnings: winnings,
+            total: bet.amount + winnings,
+            capped_share: capped_share
+          }
         end)
 
-      paid = winner_payouts |> Enum.map(& &1.winnings) |> Enum.sum()
-      shortfall = max(0, paid - losing_stakes)
-      pool_draw = min(pool_balance, shortfall)
-      minted = shortfall - pool_draw
-      pool_delta = max(0, losing_stakes - paid) - pool_draw
+      capped_paid = winner_payouts |> Enum.map(& &1.capped_share) |> Enum.sum()
+
+      house_topup =
+        winner_payouts
+        |> Enum.map(&max(&1.winnings - &1.capped_share, 0))
+        |> Enum.sum()
+
+      pot_surplus = losing_stakes - capped_paid
+      pool_draw = min(pool_balance, house_topup)
+      minted = house_topup - pool_draw
+      pool_delta = pot_surplus - pool_draw
 
       %{
-        winners: winner_payouts,
+        winners: Enum.map(winner_payouts, &Map.delete(&1, :capped_share)),
         losers: losers,
         winning_stakes: winning_stakes,
         losing_stakes: losing_stakes,
-        allowed_winnings: allowed_winnings,
         pool_delta: pool_delta,
         pool_draw: pool_draw,
         minted: minted
@@ -906,7 +978,7 @@ defmodule Ddbm.Betting do
 
   @doc """
   Estimates the selected bet's return if its side wins using the current match
-  pools. The value is pari-mutuel and can change as later bets are placed.
+  bets and house pool. The value can change as later bets are placed.
   """
   def potential_payout(%Match{} = match, %Bet{} = bet) do
     match = Repo.preload(match, :bets)

@@ -22,6 +22,9 @@ defmodule DdbmDiscord.DiscordApi.NostrumApi do
     do: Api.Message.edit(channel_id, message_id, options)
 
   @impl true
+  def delete_message(channel_id, message_id), do: Api.Message.delete(channel_id, message_id)
+
+  @impl true
   def bulk_overwrite_guild_commands(app_id, guild_id, commands),
     do: Api.ApplicationCommand.bulk_overwrite_guild_commands(app_id, guild_id, commands)
 

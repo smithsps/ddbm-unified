@@ -410,12 +410,14 @@ defmodule Ddbm.Workers.RiotBettingWorker do
           puuid: account.puuid,
           display_name: link.display_name,
           platform_id: account.platform_id,
-          team_id: participant.team_id
+          team_id: participant.team_id,
+          champion_id: participant.champion_id
         }
       end)
 
     attrs = %{
       guild_id: guild_id,
+      type: "league",
       title: "Will #{format_names(names)} win? (League)",
       subject_discord_id: primary_link.discord_user_id,
       subject_puuid: subject.puuid,

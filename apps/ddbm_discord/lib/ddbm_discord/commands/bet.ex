@@ -12,7 +12,8 @@ defmodule DdbmDiscord.Commands.Bet do
 
   def execute(interaction) do
     case Helper.get_subcommand(interaction) do
-      "open" -> open(interaction)
+      "league" -> open(interaction, "league")
+      "prop" -> open(interaction, "prop")
       "place" -> place(interaction)
       "mine" -> mine(interaction)
       "lock" -> manage(interaction, :lock)
@@ -41,7 +42,16 @@ defmodule DdbmDiscord.Commands.Bet do
         "Please enter a positive whole-number amount."
 
       :subject_must_bet_win ->
-        "You can only bet on yourself to **win**."
+        "The subject can only back themselves (the first option)."
+
+      :invalid_type ->
+        "Unknown match type."
+
+      :invalid_labels ->
+        "Provide two different option labels (or neither)."
+
+      :labels_not_allowed ->
+        "League matches are always WIN/LOSE."
 
       :already_bet ->
         "You've already placed a bet on this match."
@@ -92,28 +102,29 @@ defmodule DdbmDiscord.Commands.Bet do
 
   ## Subcommands
 
-  defp open(interaction) do
+  defp open(interaction, type) do
     user_id = to_string(interaction.member.user_id)
     guild_id = to_string(interaction.guild_id)
     title = Helper.get_subcommand_option(interaction, "title")
     subject = Helper.get_subcommand_option(interaction, "subject")
     locks_in = Helper.get_subcommand_option(interaction, "locks_in")
-    auto_resolve = Helper.get_subcommand_option(interaction, "auto_resolve") || false
 
     attrs = %{
+      type: type,
       guild_id: guild_id,
       title: title,
       created_by: user_id,
       subject_discord_id: subject && to_string(subject),
       locks_in_minutes: locks_in,
-      track_result: auto_resolve
+      option_win_label: Helper.get_subcommand_option(interaction, "option_yes"),
+      option_lose_label: Helper.get_subcommand_option(interaction, "option_no")
     }
 
     case Betting.open_match(attrs) do
       {:ok, match} ->
         Helper.reply_ephemeral(
           interaction,
-          "🎲 Opened match ##{match.id}: **#{title}**. The board will appear shortly."
+          "🎲 Opened match ##{match.id}: **#{match.title}**. The board will appear shortly."
         )
 
       {:error, :too_many_open_matches} ->
@@ -139,7 +150,7 @@ defmodule DdbmDiscord.Commands.Bet do
           {:ok, _bet} ->
             Helper.reply_ephemeral(
               interaction,
-              "✅ Bet **#{amount}** on **#{String.upcase(side)}** for match ##{match.id}."
+              "✅ Bet **#{amount}** on **#{Betting.side_label(match, side)}** for match ##{match.id}."
             )
 
           {:error, reason} ->
@@ -167,7 +178,7 @@ defmodule DdbmDiscord.Commands.Bet do
               title = String.slice(bet.match.title, 0, 60)
 
               "• Match ##{bet.match.id} **#{title}** — " <>
-                "#{String.upcase(bet.side)} · #{bet.amount} escrowed · " <>
+                "#{Betting.side_label(bet.match, bet.side)} · #{bet.amount} escrowed · " <>
                 "estimated #{estimate.total} total if it wins"
             end)
 
@@ -191,7 +202,7 @@ defmodule DdbmDiscord.Commands.Bet do
           {:ok, :resolved, updated} ->
             Helper.reply_ephemeral(
               interaction,
-              "🏁 Match ##{updated.id} resolved **#{String.upcase(outcome)}**. Winners paid out."
+              "🏁 Match ##{updated.id} resolved **#{Betting.side_label(updated, outcome)}**. Winners paid out."
             )
 
           {:ok, :pending_confirmation, updated} ->

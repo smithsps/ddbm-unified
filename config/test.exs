@@ -44,6 +44,8 @@ config :ddbm, Ddbm.Riot.Client,
   platform_base_url: "http://riot.test",
   req_options: [plug: {Req.Test, Ddbm.Riot.Client}]
 
+config :ddbm, Ddbm.Riot.Champions, enabled: false
+
 # All outbound Discord REST calls go through the DiscordApi seam; tests use a
 # Mox mock so nothing ever reaches Discord.
 config :ddbm_discord, discord_api: DdbmDiscord.DiscordApiMock

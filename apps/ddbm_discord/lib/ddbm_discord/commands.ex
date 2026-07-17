@@ -41,26 +41,42 @@ defmodule DdbmDiscord.Commands do
       options: [
         %{
           type: 1,
-          name: "open",
-          description: "Open a new wager.",
+          name: "league",
+          description: "Open an auto-resolved wager on someone's next League game.",
           options: [
-            %{type: 3, name: "title", description: "What's being wagered on?", required: true},
-            %{
-              type: 6,
-              name: "subject",
-              description: "Whose game is this? (optional)",
-              required: false
-            },
+            %{type: 6, name: "subject", description: "Whose game is this?", required: true},
             %{
               type: 4,
               name: "locks_in",
-              description: "Minutes until lock (auto-resolve defaults to and allows at most 5).",
+              description: "Minutes until lock (default and max 5).",
+              required: false
+            },
+            %{type: 3, name: "title", description: "Custom title (optional).", required: false}
+          ]
+        },
+        %{
+          type: 1,
+          name: "prop",
+          description: "Open a one-off wager (YES/NO or two custom options).",
+          options: [
+            %{type: 3, name: "title", description: "What's being wagered on?", required: true},
+            %{type: 4, name: "locks_in", description: "Minutes until lock.", required: false},
+            %{
+              type: 3,
+              name: "option_yes",
+              description: "Label for the first option (default YES).",
               required: false
             },
             %{
-              type: 5,
-              name: "auto_resolve",
-              description: "Find the subject's finished Riot game and resolve automatically.",
+              type: 3,
+              name: "option_no",
+              description: "Label for the second option (default NO).",
+              required: false
+            },
+            %{
+              type: 6,
+              name: "subject",
+              description: "Optional: who this is about (they can only back themselves).",
               required: false
             }
           ]

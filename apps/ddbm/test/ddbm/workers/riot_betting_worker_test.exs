@@ -79,8 +79,10 @@ defmodule Ddbm.Workers.RiotBettingWorkerTest do
     assert :ok = RiotBettingWorker.tick(@guild)
     [match] = Betting.list_auto_pending_matches()
     assert match.subject_puuid == "puuid-a"
+    assert match.type == "league"
     assert match.riot_match_id == "NA1_111"
     assert match.riot_regional_route == "AMERICAS"
+    assert [%{champion_id: 1}] = match.subjects
     assert DateTime.diff(match.locks_at, match.game_started_at, :second) == 300
 
     assert :ok = RiotBettingWorker.tick(@guild)
@@ -370,7 +372,7 @@ defmodule Ddbm.Workers.RiotBettingWorkerTest do
         title: "manual",
         created_by: "creator",
         subject_discord_id: "subject",
-        track_result: true,
+        type: "league",
         locks_in_minutes: 0
       })
 
@@ -408,7 +410,7 @@ defmodule Ddbm.Workers.RiotBettingWorkerTest do
         title: "late",
         created_by: "other",
         subject_discord_id: "subject",
-        track_result: true,
+        type: "league",
         locks_in_minutes: 0
       })
 
@@ -448,7 +450,7 @@ defmodule Ddbm.Workers.RiotBettingWorkerTest do
         title: "manual ARAM",
         created_by: "creator",
         subject_discord_id: "subject",
-        track_result: true,
+        type: "league",
         locks_in_minutes: 0
       })
 
@@ -486,7 +488,7 @@ defmodule Ddbm.Workers.RiotBettingWorkerTest do
         title: "long search",
         created_by: "creator",
         subject_discord_id: "subject",
-        track_result: true,
+        type: "league",
         locks_in_minutes: 0
       })
 

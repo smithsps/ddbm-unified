@@ -28,15 +28,17 @@ defmodule DdbmWeb.AdminBettingLive do
 
   @impl true
   def handle_event("create_market", %{"market" => params}, socket) do
-    with {:ok, title} <- required_title(params["title"]),
-         {:ok, locks_in} <- parse_locks_in(params["locks_in"]),
+    with {:ok, locks_in} <- parse_locks_in(params["locks_in"]),
          {:ok, match} <-
            Betting.open_match(%{
+             type: params["type"],
              guild_id: socket.assigns.guild_id,
-             title: title,
+             title: blank_to_nil(params["title"]),
              created_by: socket.assigns.current_user.discord_id,
              subject_discord_id: blank_to_nil(params["subject_discord_id"]),
-             locks_in_minutes: locks_in
+             locks_in_minutes: locks_in,
+             option_win_label: blank_to_nil(params["option_win_label"]),
+             option_lose_label: blank_to_nil(params["option_lose_label"])
            }) do
       {:noreply,
        socket
@@ -47,6 +49,10 @@ defmodule DdbmWeb.AdminBettingLive do
       {:error, reason} ->
         {:noreply, put_flash(socket, :error, "Could not open market: #{error_message(reason)}")}
     end
+  end
+
+  def handle_event("market_changed", %{"market" => params}, socket) do
+    {:noreply, assign(socket, :form, market_form(params))}
   end
 
   def handle_event("manage", %{"id" => id, "action" => action}, socket) do
@@ -82,8 +88,8 @@ defmodule DdbmWeb.AdminBettingLive do
   def handle_info(_message, socket), do: {:noreply, socket}
 
   defp manage(match, "lock", actor), do: Betting.lock_match(match, actor)
-  defp manage(match, "resolve_win", actor), do: Betting.resolve_match(match, "win", actor)
-  defp manage(match, "resolve_lose", actor), do: Betting.resolve_match(match, "lose", actor)
+  defp manage(match, "resolve_win", actor), do: Betting.admin_resolve_match(match, "win", actor)
+  defp manage(match, "resolve_lose", actor), do: Betting.admin_resolve_match(match, "lose", actor)
   defp manage(match, "confirm", actor), do: Betting.confirm_resolution(match, actor)
   defp manage(match, "cancel", actor), do: Betting.cancel_match(match, actor)
   defp manage(_match, _action, _actor), do: {:error, :invalid_action}
@@ -124,6 +130,8 @@ defmodule DdbmWeb.AdminBettingLive do
       status: status(match),
       auto: match.auto,
       subjects: subjects,
+      win_label: Betting.side_label(match, "win"),
+      lose_label: Betting.side_label(match, "lose"),
       win_total: sum(win_bets),
       lose_total: sum(lose_bets),
       bet_count: length(match.bets || []),
@@ -141,31 +149,31 @@ defmodule DdbmWeb.AdminBettingLive do
   defp status(match) do
     cond do
       Betting.pending_confirmation?(match) ->
-        "Pending #{String.upcase(match.outcome)} confirmation"
+        "Pending #{Betting.side_label(match, match.outcome)} confirmation"
 
       match.state == "open" and Betting.locked?(match) ->
         "Closing"
 
       match.state == "resolved" ->
-        "Resolved #{String.upcase(match.outcome)}"
+        "Resolved #{Betting.side_label(match, match.outcome)}"
 
       true ->
         String.capitalize(match.state)
     end
   end
 
-  defp market_form(params \\ %{"title" => "", "subject_discord_id" => "", "locks_in" => "10"}) do
+  defp market_form(
+         params \\ %{
+           "type" => "prop",
+           "title" => "",
+           "subject_discord_id" => "",
+           "locks_in" => "10",
+           "option_win_label" => "",
+           "option_lose_label" => ""
+         }
+       ) do
     to_form(params, as: :market)
   end
-
-  defp required_title(value) when is_binary(value) do
-    case String.trim(value) do
-      "" -> {:error, :missing_title}
-      title -> {:ok, title}
-    end
-  end
-
-  defp required_title(_), do: {:error, :missing_title}
 
   defp parse_locks_in(value) when is_binary(value) do
     case Integer.parse(String.trim(value)) do
@@ -184,11 +192,19 @@ defmodule DdbmWeb.AdminBettingLive do
   defp success_message("confirm"), do: "Outcome confirmed and payouts completed."
 
   defp success_message(action) when action in ["resolve_win", "resolve_lose"],
-    do: "Outcome recorded."
+    do: "Outcome resolved and payouts completed."
 
   defp error_message(:missing_title), do: "enter a title."
   defp error_message(:invalid_locks_in), do: "lock time must be zero or more whole minutes."
   defp error_message(:too_many_open_matches), do: "you already have too many open matches."
+  defp error_message(:invalid_type), do: "unknown match type."
+  defp error_message(:invalid_labels), do: "provide two different option labels (or neither)."
+  defp error_message(:labels_not_allowed), do: "league matches are always WIN/LOSE."
+  defp error_message(:tracking_requires_subject), do: "choose a League subject."
+  defp error_message(:subject_not_linked), do: "the subject has no enabled Riot link."
+  defp error_message(:subject_has_no_puuids), do: "the subject's Riot link has no accounts."
+  defp error_message(:riot_unavailable), do: "Riot integration is unavailable."
+  defp error_message(:tracked_lock_too_late), do: "League markets must lock within 5 minutes."
   defp error_message(:not_open), do: "the match is not open."
   defp error_message(:not_resolvable), do: "the match cannot be resolved."
   defp error_message(:not_cancelable), do: "the match cannot be canceled."
@@ -218,10 +234,22 @@ defmodule DdbmWeb.AdminBettingLive do
               for={@form}
               id="admin-market-form"
               phx-submit="create_market"
+              phx-change="market_changed"
               class="grid grid-cols-1 lg:grid-cols-4 gap-3 items-end"
             >
+              <div>
+                <label class="label"><span class="label-text">Type</span></label>
+                <select name="market[type]" class="select select-bordered w-full">
+                  <option value="prop" selected={@form.params["type"] == "prop"}>Prop</option>
+                  <option value="league" selected={@form.params["type"] == "league"}>League</option>
+                </select>
+              </div>
               <div class="lg:col-span-2">
-                <label class="label"><span class="label-text">Question</span></label>
+                <label class="label">
+                  <span class="label-text">
+                    {if @form.params["type"] == "league", do: "Title (optional)", else: "Question"}
+                  </span>
+                </label>
                 <input
                   name="market[title]"
                   value={@form.params["title"]}
@@ -229,13 +257,31 @@ defmodule DdbmWeb.AdminBettingLive do
                   placeholder="Will the squad win?"
                 />
               </div>
-              <div>
+              <div :if={@form.params["type"] == "league"}>
                 <label class="label"><span class="label-text">Subject Discord ID</span></label>
                 <input
                   name="market[subject_discord_id]"
                   value={@form.params["subject_discord_id"]}
                   class="input input-bordered w-full"
-                  placeholder="Optional"
+                  placeholder="Required"
+                />
+              </div>
+              <div :if={@form.params["type"] == "prop"}>
+                <label class="label"><span class="label-text">Option A</span></label>
+                <input
+                  name="market[option_win_label]"
+                  value={@form.params["option_win_label"]}
+                  class="input input-bordered w-full"
+                  placeholder="YES"
+                />
+              </div>
+              <div :if={@form.params["type"] == "prop"}>
+                <label class="label"><span class="label-text">Option B</span></label>
+                <input
+                  name="market[option_lose_label]"
+                  value={@form.params["option_lose_label"]}
+                  class="input input-bordered w-full"
+                  placeholder="NO"
                 />
               </div>
               <div>
@@ -281,8 +327,8 @@ defmodule DdbmWeb.AdminBettingLive do
                   <div class="badge badge-outline">{match.status}</div>
                 </div>
                 <div class="flex flex-wrap gap-4 text-sm">
-                  <span>✅ WIN: <strong>{match.win_total}</strong></span>
-                  <span>❌ LOSE: <strong>{match.lose_total}</strong></span>
+                  <span>✅ {match.win_label}: <strong>{match.win_total}</strong></span>
+                  <span>❌ {match.lose_label}: <strong>{match.lose_total}</strong></span>
                   <span>{match.bet_count} bets</span>
                   <span :if={match.auto}>🤖 Riot-managed</span>
                 </div>
@@ -306,22 +352,22 @@ defmodule DdbmWeb.AdminBettingLive do
                     Confirm outcome
                   </button>
                   <button
-                    :if={!match.pending_confirmation?}
                     phx-click="manage"
                     phx-value-id={match.id}
                     phx-value-action="resolve_win"
+                    data-confirm={"Resolve #{match.win_label} and pay out immediately? No second confirmation is required."}
                     class="btn btn-sm btn-success"
                   >
-                    Resolve WIN
+                    Resolve {match.win_label}
                   </button>
                   <button
-                    :if={!match.pending_confirmation?}
                     phx-click="manage"
                     phx-value-id={match.id}
                     phx-value-action="resolve_lose"
+                    data-confirm={"Resolve #{match.lose_label} and pay out immediately? No second confirmation is required."}
                     class="btn btn-sm btn-error"
                   >
-                    Resolve LOSE
+                    Resolve {match.lose_label}
                   </button>
                   <button
                     phx-click="manage"
@@ -353,7 +399,7 @@ defmodule DdbmWeb.AdminBettingLive do
               <div>
                 <div class="font-semibold">##{match.id} — {match.title}</div>
                 <div class="text-sm text-base-content/60">
-                  {match.bet_count} bets · WIN {match.win_total} / LOSE {match.lose_total}
+                  {match.bet_count} bets · {match.win_label} {match.win_total} / {match.lose_label} {match.lose_total}
                 </div>
               </div>
               <div class="badge badge-outline">{match.status}</div>
