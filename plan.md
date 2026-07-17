@@ -51,7 +51,8 @@ New context in `apps/ddbm/lib/ddbm/economy.ex` + schemas under `apps/ddbm/lib/dd
 | `stream_reward_per_15_min` | 10 |
 | `stream_reward_daily_cap` | 120 |
 | `stream_minimum_seconds` | 600 |
-| `match_exposure_cap` (max net house loss per match) | 500 |
+| `house_match_per_person` (house top-up per winner) | 100 |
+| `max_payout_multiple` (pot winnings cap per stake) | 5 |
 | `default_locks_in_minutes` | 10 |
 | `max_open_matches_per_creator` | 2 |
 
@@ -106,11 +107,15 @@ Balance math, idempotent grant/claim, stream reward rounding + daily cap + minim
 
 **Payout math** (write this exactly; unit-test it):
 - `winning_stakes = sum(bets where side == outcome)`, `losing_stakes = sum(bets where side != outcome)`.
-- Intended winnings = 1:1 → `winning_stakes`. Intended house net loss = `winning_stakes - losing_stakes`.
-- `allowed_winnings = min(winning_stakes, losing_stakes + match_exposure_cap)`.
-- Per winner: stake returned + `floor(stake * allowed_winnings / winning_stakes)` winnings (integer division; remainder is simply not minted). Ledger: one `bet_payout` entry per winner of `stake + winnings`, ref bet id.
+- Per winner with stake `S`: `raw_share = floor(S * losing_stakes / winning_stakes)`,
+  `capped_share = min(raw_share, max_payout_multiple * S)`, and
+  `winnings = max(capped_share, min(S, house_match_per_person))`.
+- Return the stake plus `winnings`. House floor top-ups are funded from the overflow
+  pool first, then minted; ceiling clips and integer remainders flow into the pool.
+  Clipped shares are never redistributed. Ledger: one `bet_payout` entry per winner
+  of `stake + winnings`, ref bet id.
 - Losers: stake already escrowed — no entry, `status: lost`.
-- No winners: all stakes stay burned. No bets at all: just mark resolved.
+- No winners: all losing stakes flow into the overflow pool. No bets at all: just mark resolved.
 
 **`cancel_match(match, actor)`**: creator or admin, any pre-resolved state → `canceled`; refund every active bet (`bet_refund` ledger entry, `status: refunded`).
 
@@ -118,7 +123,10 @@ Idempotency: payouts/refunds use the `(user_id, reason, ref_id)` unique index wi
 
 ### Tests
 
-Every rule above, plus payout scenarios: balanced two-sided match (cap doesn't bind), one-sided pile-on (pro-rata scaling, e.g. 5×250 on the winner and nothing opposite → each gets stake + 100), rounding remainders, resolver-with-stake needs confirmation, cancel refunds, late bet rejected once `locks_at` passes even in `open` state.
+Every rule above, plus payout scenarios covering the per-person house floor, the
+pot-share ceiling, pro-rata splitting, integer remainders, pool-first funding,
+resolver-with-stake confirmation, cancel refunds, and late-bet rejection once
+`locks_at` passes even in `open` state.
 
 ---
 
