@@ -45,6 +45,7 @@ config :ddbm, Ddbm.Riot.Client,
   req_options: [plug: {Req.Test, Ddbm.Riot.Client}]
 
 config :ddbm, Ddbm.Riot.Champions, enabled: false
+config :ddbm_discord, DdbmDiscord.ChampionEmojis, enabled: false
 
 # All outbound Discord REST calls go through the DiscordApi seam; tests use a
 # Mox mock so nothing ever reaches Discord.

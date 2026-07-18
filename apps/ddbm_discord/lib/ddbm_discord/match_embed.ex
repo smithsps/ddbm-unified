@@ -15,6 +15,7 @@ defmodule DdbmDiscord.MatchEmbed do
   alias Ddbm.Betting.Match
   alias Ddbm.Discord
   alias Ddbm.Riot.Champions
+  alias DdbmDiscord.ChampionEmojis
   alias Nostrum.Struct.Component.{ActionRow, Button, TextInput}
   alias Nostrum.Constants.{ButtonStyle, TextInputStyle}
 
@@ -167,8 +168,38 @@ defmodule DdbmDiscord.MatchEmbed do
         do: "Riot settles the result automatically.",
         else: "Choose a side below; your stake is held until settlement."
 
-    "#{source_line}\n#{subject_line}#{game_time_line(match)}#{instruction}"
+    "#{source_line}\n#{subject_line}#{team_lines(match)}#{game_time_line(match)}#{instruction}"
   end
+
+  defp team_lines(%Match{riot_participants: participants} = match)
+       when is_list(participants) and participants != [] do
+    ally_team = ally_team_id(match)
+
+    {allies, enemies} =
+      Enum.split_with(participants, &(participant_value(&1, :team_id) == ally_team))
+
+    "🤝 **Allies:** #{champion_entries(allies)}\n⚔️ **Enemies:** #{champion_entries(enemies)}\n"
+  end
+
+  defp team_lines(%Match{}), do: ""
+
+  defp ally_team_id(%Match{subjects: subjects}) when is_list(subjects) do
+    Enum.find_value(subjects, 100, & &1.team_id)
+  end
+
+  defp ally_team_id(%Match{}), do: 100
+
+  defp champion_entries(participants) do
+    participants
+    |> Enum.map(&participant_value(&1, :champion_id))
+    |> Enum.reject(&is_nil/1)
+    |> Enum.map(&(ChampionEmojis.mention(&1) || Champions.display_name(&1)))
+    |> Enum.join(" ")
+  end
+
+  # Participant maps are string-keyed after a DB round-trip but may be
+  # atom-keyed on a freshly built struct.
+  defp participant_value(map, key), do: Map.get(map, Atom.to_string(key)) || Map.get(map, key)
 
   defp subject_lines(%Match{subjects: subjects} = match)
        when is_list(subjects) and subjects != [] do

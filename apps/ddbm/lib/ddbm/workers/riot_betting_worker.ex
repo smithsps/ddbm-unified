@@ -427,6 +427,10 @@ defmodule Ddbm.Workers.RiotBettingWorker do
       riot_regional_route: route,
       riot_match_id: game.match_id,
       game_started_at: game.started_at,
+      riot_participants:
+        Enum.map(game.participants, fn participant ->
+          %{"champion_id" => participant.champion_id, "team_id" => participant.team_id}
+        end),
       locks_at: DateTime.add(game.started_at, 300, :second)
     }
 

@@ -8,7 +8,7 @@ defmodule DdbmDiscord.MatchEmbedTest do
 
   defp put_champion_cache do
     :persistent_term.put({Ddbm.Riot.Champions, :cache}, %{
-      mapping: %{64 => %{name: "Lee Sin", slug: "LeeSin"}},
+      mapping: %{64 => %{name: "Lee Sin", slug: "LeeSin"}, 103 => %{name: "Ahri", slug: "Ahri"}},
       version: "14.15.1",
       fetched_at: System.system_time(:second),
       retry_at: 0
@@ -113,6 +113,35 @@ defmodule DdbmDiscord.MatchEmbedTest do
 
       assert MatchEmbed.embed(m).description =~
                "👥 **Playing:** one — **Lee Sin** & two — **Lee Sin**"
+    end
+
+    test "lists both full teams when riot_participants are present" do
+      put_champion_cache()
+
+      participants =
+        for i <- 1..10 do
+          if i <= 5,
+            do: %{"champion_id" => 64, "team_id" => 100},
+            else: %{"champion_id" => 103, "team_id" => 200}
+        end
+
+      m =
+        match(
+          subjects: [%MatchSubject{discord_user_id: "one", champion_id: 103, team_id: 200}],
+          riot_participants: participants
+        )
+
+      description = MatchEmbed.embed(m).description
+      # Emojis are disabled in test, so entries fall back to champion names;
+      # the subject sits on team 200, so Ahri's team is the allied side.
+      assert description =~ "🤝 **Allies:** Ahri Ahri Ahri Ahri Ahri"
+      assert description =~ "⚔️ **Enemies:** Lee Sin Lee Sin Lee Sin Lee Sin Lee Sin"
+    end
+
+    test "shows no team lines without riot_participants" do
+      description = MatchEmbed.embed(match(id: 2)).description
+      refute description =~ "Allies"
+      refute description =~ "Enemies"
     end
 
     test "adds a thumbnail for a single known champion subject" do

@@ -338,6 +338,7 @@ defmodule Ddbm.Betting do
         subject_puuid: attrs[:subject_puuid],
         riot_regional_route: attrs[:riot_regional_route],
         game_started_at: attrs[:game_started_at],
+        riot_participants: attrs[:riot_participants],
         next_riot_poll_at:
           DateTime.utc_now()
           |> DateTime.truncate(:second)

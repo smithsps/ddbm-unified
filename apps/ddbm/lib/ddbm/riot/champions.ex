@@ -19,6 +19,21 @@ defmodule Ddbm.Riot.Champions do
     _ -> "Champion #{champion_id}"
   end
 
+  @doc "Returns the Data Dragon slug for a champion id, or nil when unknown."
+  def slug(nil), do: nil
+
+  def slug(champion_id) do
+    champion_id = normalize_id(champion_id)
+    cache = cache()
+
+    case Map.get(cache.mapping, champion_id) do
+      %{slug: slug} -> slug
+      _ -> nil
+    end
+  rescue
+    _ -> nil
+  end
+
   @doc "Returns the Data Dragon icon URL for a champion id, or nil when unknown."
   def icon_url(nil), do: nil
 

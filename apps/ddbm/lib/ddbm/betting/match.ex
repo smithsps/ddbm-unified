@@ -43,6 +43,7 @@ defmodule Ddbm.Betting.Match do
     field :next_riot_poll_at, :utc_datetime
     field :last_riot_poll_at, :utc_datetime
     field :riot_tracking_misses, :integer, default: 0
+    field :riot_participants, {:array, :map}
     field :auto_status, :string
     field :type, :string, default: "prop"
     field :option_win_label, :string
@@ -77,6 +78,7 @@ defmodule Ddbm.Betting.Match do
       :riot_regional_route,
       :game_started_at,
       :next_riot_poll_at,
+      :riot_participants,
       :auto_status,
       :type,
       :option_win_label,

@@ -665,6 +665,26 @@ defmodule Ddbm.BettingTest do
       assert [%{champion_id: 64}] = match.subjects
     end
 
+    test "persists riot_participants and reloads them string-keyed" do
+      participants =
+        for i <- 1..10 do
+          %{"champion_id" => i, "team_id" => if(i <= 5, do: 100, else: 200)}
+        end
+
+      {:ok, match} =
+        Betting.open_auto_match(%{
+          guild_id: @guild,
+          title: "Full lobby",
+          riot_game_id: "participants-game",
+          riot_participants: participants,
+          locks_at: DateTime.add(DateTime.utc_now(), 300, :second)
+        })
+
+      reloaded = Repo.get!(Betting.Match, match.id)
+      assert length(reloaded.riot_participants) == 10
+      assert %{"champion_id" => 1, "team_id" => 100} = hd(reloaded.riot_participants)
+    end
+
     test "has no per-creator cap, but dedupes on riot_game_id" do
       # More auto matches than max_open_matches_per_creator (2) is fine.
       for i <- 1..3, do: open_auto("g-#{i}")
