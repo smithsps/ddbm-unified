@@ -53,20 +53,70 @@ defmodule DdbmDiscord.BetInteractionsTest do
   end
 
   describe "bet buttons" do
-    test "clicking Bet WIN responds with the amount modal" do
+    test "clicking Bet WIN responds with an ephemeral bet builder" do
       match = open_match()
 
       expect(DiscordApiMock, :create_interaction_response, fn _interaction, response ->
-        assert response.type == 9
-        assert response.data.custom_id == "betmodal:#{match.id}:win"
-        assert [row] = response.data.components
-        assert [input] = row.components
-        assert input.custom_id == MatchEmbed.amount_input_id()
-        assert input.placeholder == "Available balance: 500"
+        assert response.type == 4
+        assert response.data.flags == 64
+        assert response.data.content =~ "Betting on **YES** • Match ##{match.id}"
+        assert length(response.data.components) == 2
+        assert length(Enum.at(response.data.components, 0).components) == 5
+        assert length(Enum.at(response.data.components, 1).components) == 4
         {:ok}
       end)
 
       click("bet:#{match.id}:win", @bettor)
+    end
+
+    test "denomination click updates the builder with a stateless id" do
+      match = open_match()
+
+      expect(DiscordApiMock, :create_interaction_response, fn _interaction, response ->
+        assert response.type == 7
+        assert response.data.content =~ "Adding: **10**"
+        [row | _] = response.data.components
+        assert Enum.at(row.components, 0).custom_id == "bb:#{match.id}:win:add10:10"
+        {:ok}
+      end)
+
+      click("bb:#{match.id}:win:add10:0", @bettor)
+    end
+
+    test "a locked builder is replaced by a locked message" do
+      match = open_match()
+      {:ok, _} = Betting.lock_match(match, @creator)
+
+      expect(DiscordApiMock, :create_interaction_response, fn _interaction, response ->
+        assert response.type == 7
+        assert response.data.content =~ "Betting is closed"
+        assert response.data.components == []
+        {:ok}
+      end)
+
+      click("bb:#{match.id}:win:add10:0", @bettor)
+    end
+
+    test "Place bet commits the builder total and reports real winnings" do
+      match = open_match()
+      user_id = to_string(@bettor)
+
+      expect(DiscordApiMock, :create_interaction_response, fn _interaction, response ->
+        assert response.type == 7
+        assert response.data.content =~ "Bet **100** on **YES** for match ##{match.id}"
+        assert response.data.content =~ "currently win **100** coins (stake comes back on top)"
+        assert response.data.components == []
+        {:ok}
+      end)
+
+      click("bb:#{match.id}:win:place:100", @bettor)
+
+      bet = Betting.get_user_bet(match.id, user_id)
+      assert bet.side == "win"
+      assert bet.amount == 100
+
+      # Starting grant (500) minus the escrowed stake.
+      assert Economy.balance(user_id) == 400
     end
 
     test "an unknown custom id gets an ephemeral error" do
@@ -82,7 +132,7 @@ defmodule DdbmDiscord.BetInteractionsTest do
 
       expect_ephemeral_reply(fn content ->
         assert content =~ "Bet **100** on **YES** for match ##{match.id}"
-        assert content =~ "currently get **200** back (100 winnings)"
+        assert content =~ "currently win **100** coins (stake comes back on top)"
         assert content =~ "can grow as coins land on the other side"
       end)
 
@@ -132,16 +182,28 @@ defmodule DdbmDiscord.BetInteractionsTest do
       assert Betting.get_user_bet(match.id, to_string(@bettor)) == nil
     end
 
-    test "a second bet on the same match is rejected" do
+    test "a button for the other side gets an ephemeral error" do
       match = open_match()
       user_id = to_string(@bettor)
       {:ok, _} = Betting.place_bet(match, user_id, "win", 50)
 
-      expect_ephemeral_reply(fn content -> assert content =~ "already placed a bet" end)
+      expect_ephemeral_reply(fn content -> assert content =~ "already bet on the other side" end)
 
-      submit_amount(match, "lose", @bettor, "100")
+      click("bet:#{match.id}:lose", @bettor)
 
       assert Betting.get_user_bet(match.id, user_id).amount == 50
+    end
+
+    test "a same-side modal submit reports a top-up and accumulated stake" do
+      match = open_match()
+      {:ok, _} = Betting.place_bet(match, @bettor, "win", 50)
+
+      expect_ephemeral_reply(fn content ->
+        assert content =~ "Added **100** on **YES**"
+        assert content =~ "stake is now **150**"
+      end)
+
+      submit_amount(match, "win", @bettor, "100")
     end
 
     test "a match id that doesn't exist gets a friendly error" do

@@ -6,6 +6,17 @@ defmodule DdbmDiscord.MatchEmbedTest do
   alias DdbmDiscord.MatchEmbed
   alias DdbmDiscord.Commands.Bet
 
+  defp put_champion_cache do
+    :persistent_term.put({Ddbm.Riot.Champions, :cache}, %{
+      mapping: %{64 => %{name: "Lee Sin", slug: "LeeSin"}},
+      version: "14.15.1",
+      fetched_at: System.system_time(:second),
+      retry_at: 0
+    })
+
+    on_exit(fn -> :persistent_term.erase({Ddbm.Riot.Champions, :cache}) end)
+  end
+
   defp match(attrs) do
     struct(
       %Match{
@@ -89,6 +100,49 @@ defmodule DdbmDiscord.MatchEmbedTest do
       assert description =~ "one & two"
     end
 
+    test "shows known champion names for loaded subjects" do
+      put_champion_cache()
+
+      m =
+        match(
+          subjects: [
+            %MatchSubject{discord_user_id: "one", champion_id: 64},
+            %MatchSubject{discord_user_id: "two", champion_id: 64}
+          ]
+        )
+
+      assert MatchEmbed.embed(m).description =~
+               "👥 **Playing:** one — **Lee Sin** & two — **Lee Sin**"
+    end
+
+    test "adds a thumbnail for a single known champion subject" do
+      put_champion_cache()
+
+      m = match(subjects: [%MatchSubject{discord_user_id: "one", champion_id: 64}])
+      embed = MatchEmbed.embed(m)
+
+      assert embed.thumbnail == %{
+               url: "https://ddragon.leagueoflegends.com/cdn/14.15.1/img/champion/LeeSin.png"
+             }
+    end
+
+    test "shows relative time while playing and final duration after the game" do
+      started = DateTime.add(DateTime.utc_now(), -600, :second) |> DateTime.truncate(:second)
+
+      in_game = MatchEmbed.embed(match(auto: true, game_started_at: started))
+      assert in_game.description =~ "⏱️ In game since <t:#{DateTime.to_unix(started)}:R>"
+
+      ended = DateTime.add(started, 1_860, :second)
+
+      finished =
+        MatchEmbed.embed(match(auto: true, game_started_at: started, game_ended_at: ended))
+
+      assert finished.description =~ "⏱️ Game length: 31m"
+
+      refute MatchEmbed.embed(match(auto: true)).description =~ "⏱️"
+      refute MatchEmbed.embed(match(game_started_at: started)).description =~ "⏱️"
+    end
+
     test "leads with status and summarizes both pools" do
       m =
         match(
@@ -147,7 +201,7 @@ defmodule DdbmDiscord.MatchEmbedTest do
     end
   end
 
-  describe "amount_modal/2" do
+  describe "amount_modal/4" do
     test "encodes match id and side and carries the amount input" do
       modal = MatchEmbed.amount_modal("5", "lose")
       assert modal.type == 9
@@ -157,12 +211,34 @@ defmodule DdbmDiscord.MatchEmbedTest do
       [input] = row.components
       assert input.custom_id == MatchEmbed.amount_input_id()
     end
+
+    test "uses the match title and fresh-bet balance placeholder" do
+      modal = MatchEmbed.amount_modal(match(title: "Simon's ranked game"), "win", 320, nil)
+      [row] = modal.data.components
+      [input] = row.components
+      assert modal.data.title == "WIN • Simon's ranked game"
+      assert input.label == "Coins on WIN"
+      assert input.placeholder == "Balance: 320 • e.g. 100"
+    end
+
+    test "describes an existing stake and truncates long modal titles" do
+      m = match(title: String.duplicate("A", 60))
+      existing = %BetRecord{amount: 150, side: "lose"}
+      modal = MatchEmbed.amount_modal(m, "lose", 320, existing)
+      [row] = modal.data.components
+      [input] = row.components
+      assert String.length(modal.data.title) <= 45
+      assert modal.data.title =~ "LOSE •"
+      assert input.label == "Coins on LOSE"
+      assert input.placeholder == "Adds to your 150 on LOSE • Balance: 320"
+    end
   end
 
   describe "Bet.error_message/1" do
     test "maps known reasons to friendly copy and falls back otherwise" do
       assert Bet.error_message(:insufficient_balance) =~ "coins"
       assert Bet.error_message(:already_bet) =~ "already"
+      assert Bet.error_message(:other_side) =~ "other side"
       assert Bet.error_message(:cannot_self_confirm) =~ "confirm"
       assert Bet.error_message(:some_unexpected_thing) == "Something went wrong."
     end

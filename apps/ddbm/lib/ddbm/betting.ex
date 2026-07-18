@@ -69,7 +69,7 @@ defmodule Ddbm.Betting do
 
   @doc "Gets a user's bet on a match, or nil."
   def get_user_bet(match_id, user_id) do
-    Repo.get_by(Bet, match_id: match_id, user_id: user_id)
+    Repo.get_by(Bet, match_id: match_id, user_id: to_string(user_id))
   end
 
   @doc "Lists matches for a guild in the given states, newest first."
@@ -571,12 +571,13 @@ defmodule Ddbm.Betting do
 
   @doc """
   Places `amount` on `side` for `user_id`. Runs as a single transaction that
-  re-checks state, caps, the subject rule, one-bet-per-user, and escrows the
-  stake with a balance check.
+  re-checks state, caps, the subject rule, one-side-per-user, and escrows the
+  stake with a balance check. A user can add to an existing bet on the same
+  side, but cannot bet the other side.
 
   Returns `{:ok, bet}` or `{:error, reason}` where reason is one of
   `:locked`, `:invalid_side`, `:invalid_amount`, `:subject_must_bet_win`,
-  `:already_bet`, `:insufficient_balance`.
+  `:other_side`, `:already_bet`, `:insufficient_balance`.
   """
   def place_bet(%Match{} = match, user_id, side, amount) do
     user_id = to_string(user_id)
@@ -589,18 +590,39 @@ defmodule Ddbm.Betting do
       |> Ecto.Multi.run(:subject_rule, fn _repo, %{match: m} ->
         check_subject_side(m, user_id, side)
       end)
-      |> Ecto.Multi.insert(
-        :bet,
-        Bet.create_changeset(%Bet{}, %{
-          match_id: match.id,
-          user_id: user_id,
-          side: side,
-          amount: amount,
-          status: "active"
-        })
-      )
-      |> Ecto.Multi.run(:stake, fn repo, %{bet: bet} ->
-        Economy.debit_within(repo, user_id, amount, "bet_stake", to_string(bet.id))
+      |> Ecto.Multi.run(:bet, fn repo, %{match: m} ->
+        case repo.get_by(Bet, match_id: m.id, user_id: user_id) do
+          nil ->
+            %Bet{}
+            |> Bet.create_changeset(%{
+              match_id: m.id,
+              user_id: user_id,
+              side: side,
+              amount: amount,
+              status: "active"
+            })
+            |> repo.insert()
+            |> case do
+              {:ok, bet} -> {:ok, %{bet: bet, old_amount: nil}}
+              error -> error
+            end
+
+          %Bet{side: ^side, amount: old_amount} = bet ->
+            bet
+            |> Bet.amount_changeset(%{amount: old_amount + amount})
+            |> repo.update()
+            |> case do
+              {:ok, bet} -> {:ok, %{bet: bet, old_amount: old_amount}}
+              error -> error
+            end
+
+          %Bet{} ->
+            {:error, :other_side}
+        end
+      end)
+      |> Ecto.Multi.run(:stake, fn repo, %{bet: %{bet: bet, old_amount: old_amount}} ->
+        ref = if old_amount, do: "#{bet.id}:#{old_amount}", else: to_string(bet.id)
+        Economy.debit_within(repo, user_id, amount, "bet_stake", ref)
       end)
       |> Repo.transaction()
       |> normalize_place_bet_result()
@@ -650,7 +672,7 @@ defmodule Ddbm.Betting do
     end)
   end
 
-  defp normalize_place_bet_result({:ok, %{bet: bet}}), do: {:ok, bet}
+  defp normalize_place_bet_result({:ok, %{bet: %{bet: bet}}}), do: {:ok, bet}
 
   defp normalize_place_bet_result({:error, :bet, %Ecto.Changeset{} = cs, _}) do
     if Enum.any?(cs.errors, fn {_f, {_m, opts}} -> opts[:constraint] == :unique end) do
@@ -989,6 +1011,36 @@ defmodule Ddbm.Betting do
       winner -> %{stake: bet.amount, winnings: winner.winnings, total: winner.total}
     end
   end
+
+  @doc "Estimates the profit for a user's hypothetical additional stake."
+  def estimate_payout(%Match{} = match, user_id, side, amount) when is_integer(amount) do
+    if amount <= 0 do
+      %{winnings: 0}
+    else
+      user_id = to_string(user_id)
+      bets = list_bets(match.id)
+
+      hypothetical_bets =
+        case Enum.find(bets, &(&1.user_id == user_id and &1.side == side)) do
+          nil ->
+            [%Bet{id: :virtual, user_id: user_id, side: side, amount: amount} | bets]
+
+          existing ->
+            Enum.map(bets, fn bet ->
+              if bet.id == existing.id, do: %{bet | amount: bet.amount + amount}, else: bet
+            end)
+        end
+
+      payouts = compute_payouts(hypothetical_bets, side, Economy.pool_balance(match.guild_id))
+
+      case Enum.find(payouts.winners, &(&1.bet.user_id == user_id)) do
+        nil -> %{winnings: 0}
+        winner -> %{winnings: winner.winnings}
+      end
+    end
+  end
+
+  def estimate_payout(%Match{}, _user_id, _side, _amount), do: %{winnings: 0}
 
   ## Cancel
 

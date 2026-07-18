@@ -243,10 +243,40 @@ defmodule Ddbm.BettingTest do
       assert {:ok, _} = Betting.place_bet(match, "subject", "win", 50)
     end
 
-    test "one bet per user per match" do
+    test "allows same-side top-ups and uses unique stake ledger refs" do
       match = open_match("creator")
       assert {:ok, _} = Betting.place_bet(match, "alice", "win", 50)
-      assert {:error, :already_bet} = Betting.place_bet(match, "alice", "lose", 50)
+      assert {:ok, %Bet{amount: 150}} = Betting.place_bet(match, "alice", "win", 100)
+      assert {:ok, %Bet{amount: 175}} = Betting.place_bet(match, "alice", "win", 25)
+
+      refs =
+        LedgerEntry
+        |> where([e], e.user_id == "alice" and e.reason == "bet_stake")
+        |> order_by([e], asc: e.id)
+        |> Repo.all()
+        |> Enum.map(& &1.ref_id)
+
+      bet_id = Betting.get_user_bet(match.id, "alice").id
+      assert refs == [to_string(bet_id), "#{bet_id}:50", "#{bet_id}:150"]
+      assert Economy.balance("alice") == 325
+    end
+
+    test "rejects a top-up on the other side" do
+      match = open_match("creator")
+      assert {:ok, _} = Betting.place_bet(match, "alice", "win", 50)
+      assert {:error, :other_side} = Betting.place_bet(match, "alice", "lose", 50)
+      assert Betting.get_user_bet(match.id, "alice").amount == 50
+    end
+
+    test "an insufficient top-up rolls back the accumulated bet and ledger" do
+      Economy.ensure_starting_grant("poor")
+      {:ok, _} = Economy.debit("poor", 450, "admin_adjust", "drain")
+      match = open_match("creator")
+      assert {:ok, _} = Betting.place_bet(match, "poor", "win", 50)
+
+      assert {:error, :insufficient_balance} = Betting.place_bet(match, "poor", "win", 100)
+      assert Betting.get_user_bet(match.id, "poor").amount == 50
+      assert Economy.balance("poor") == 0
     end
 
     test "insufficient balance fails without writing a bet or ledger entry" do
@@ -297,6 +327,21 @@ defmodule Ddbm.BettingTest do
                winnings: expected.winnings,
                total: expected.total
              }
+    end
+
+    test "estimate_payout handles a virtual bet and zero amount" do
+      match = open_match("creator")
+
+      assert %{winnings: 100} = Betting.estimate_payout(match, "alice", "win", 100)
+      assert %{winnings: 0} = Betting.estimate_payout(match, "alice", "win", 0)
+    end
+
+    test "estimate_payout tops up an existing same-side bet" do
+      match = open_match("creator")
+      {:ok, _} = Betting.place_bet(match, "alice", "win", 50)
+      {:ok, _} = Betting.place_bet(match, "bob", "lose", 100)
+
+      assert %{winnings: 100} = Betting.estimate_payout(match, "alice", "win", 50)
     end
   end
 
@@ -857,6 +902,41 @@ defmodule Ddbm.BettingTest do
       refunds_after_first = ledger_count("bet_refund")
       assert {:error, :not_cancelable} = Betting.cancel_match(canceled, "creator")
       assert ledger_count("bet_refund") == refunds_after_first
+    end
+
+    test "refunds the full accumulated stake exactly once" do
+      match = open_match("creator")
+      {:ok, _} = Betting.place_bet(match, "alice", "win", 100)
+      {:ok, _} = Betting.place_bet(match, "alice", "win", 75)
+
+      assert Economy.balance("alice") == 325
+      {:ok, canceled} = Betting.cancel_match(match, "creator")
+      assert canceled.state == "canceled"
+      assert Economy.balance("alice") == 500
+      assert ledger_count("bet_refund") == 1
+      assert {:error, :not_cancelable} = Betting.cancel_match(canceled, "creator")
+      assert ledger_count("bet_refund") == 1
+    end
+  end
+
+  describe "top-up resolution" do
+    test "pays the accumulated stake plus profit" do
+      match = open_match("creator")
+      {:ok, _} = Betting.place_bet(match, "alice", "win", 100)
+      {:ok, _} = Betting.place_bet(match, "alice", "win", 50)
+      {:ok, _} = Betting.place_bet(match, "bob", "lose", 150)
+
+      assert {:ok, :resolved, _} = Betting.resolve_match(match, "win", "creator")
+      assert Betting.get_user_bet(match.id, "alice").amount == 150
+      assert Betting.get_user_bet(match.id, "alice").payout == 150
+      assert Economy.balance("alice") == 650
+    end
+
+    test "subject still cannot top up onto lose" do
+      match = open_match("creator", subject: "subject")
+      assert {:ok, _} = Betting.place_bet(match, "subject", "win", 50)
+      assert {:error, :subject_must_bet_win} = Betting.place_bet(match, "subject", "lose", 25)
+      assert Betting.get_user_bet(match.id, "subject").amount == 50
     end
   end
 end

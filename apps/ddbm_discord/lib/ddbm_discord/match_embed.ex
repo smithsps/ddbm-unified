@@ -14,6 +14,7 @@ defmodule DdbmDiscord.MatchEmbed do
   alias Ddbm.Betting
   alias Ddbm.Betting.Match
   alias Ddbm.Discord
+  alias Ddbm.Riot.Champions
   alias Nostrum.Struct.Component.{ActionRow, Button, TextInput}
   alias Nostrum.Constants.{ButtonStyle, TextInputStyle}
 
@@ -31,8 +32,9 @@ defmodule DdbmDiscord.MatchEmbed do
   def embed(%Match{} = match) do
     bets = match.bets || []
     {win_bets, lose_bets} = Enum.split_with(bets, &(&1.side == "win"))
+    thumbnail = thumbnail_for(match)
 
-    %{
+    embed = %{
       title: title_for(match),
       description: description_for(match),
       color: color_for(match),
@@ -43,6 +45,8 @@ defmodule DdbmDiscord.MatchEmbed do
       ],
       footer: %{text: footer_text(match)}
     }
+
+    if thumbnail, do: Map.put(embed, :thumbnail, %{url: thumbnail}), else: embed
   end
 
   @doc "Builds the component action rows (buttons) for a match's current state."
@@ -55,10 +59,14 @@ defmodule DdbmDiscord.MatchEmbed do
         ActionRow.action_row([
           Button.interaction_button(
             "✅ Bet #{Betting.side_label(match, "win")}",
-            "bet:#{match.id}:win", style: ButtonStyle.success()),
+            "bet:#{match.id}:win",
+            style: ButtonStyle.success()
+          ),
           Button.interaction_button(
             "❌ Bet #{Betting.side_label(match, "lose")}",
-            "bet:#{match.id}:lose", style: ButtonStyle.danger())
+            "bet:#{match.id}:lose",
+            style: ButtonStyle.danger()
+          )
         ])
       ]
     end
@@ -79,20 +87,41 @@ defmodule DdbmDiscord.MatchEmbed do
   end
 
   @doc "Builds the modal shown after a Bet WIN/LOSE button click."
-  def amount_modal(match_id, side, balance \\ nil, label \\ nil) do
-    label = label || if(side == "win", do: "WIN", else: "LOSE")
+  def amount_modal(match_or_id, side, balance \\ nil, context \\ nil)
+
+  def amount_modal(%Match{} = match, side, balance, existing_bet) do
+    side_label = Betting.side_label(match, side)
+    title = truncate_modal_title("#{side_label} • #{match.title}")
 
     placeholder =
-      if is_integer(balance), do: "Available balance: #{balance}", else: "e.g. 100"
+      case existing_bet do
+        nil -> "Balance: #{balance} • e.g. 100"
+        bet -> "Adds to your #{bet.amount} on #{Betting.side_label(match, bet.side)} • Balance: #{balance}"
+      end
+
+    amount_modal_data(match.id, side, title, "Coins on #{side_label}", placeholder)
+  end
+
+  def amount_modal(match_id, side, balance, label) do
+    label = label || if(side == "win", do: "WIN", else: "LOSE")
+    placeholder = if is_integer(balance), do: "Balance: #{balance} • e.g. 100", else: "e.g. 100"
+
+    amount_modal_data(match_id, side, "#{label} • Match ##{match_id}", "Coins on #{label}", placeholder)
+  end
+
+  defp amount_modal_data(match_id, side, title, label, placeholder) do
+    title = truncate_modal_title(title)
+    label = String.slice(label, 0, 45)
+    placeholder = String.slice(placeholder, 0, 100)
 
     %{
       type: 9,
       data: %{
         custom_id: "betmodal:#{match_id}:#{side}",
-        title: "Match ##{match_id} • #{label}",
+        title: title,
         components: [
           ActionRow.action_row(
-            TextInput.text_input("Amount (coins)", @amount_input_id,
+            TextInput.text_input(label, @amount_input_id,
               style: TextInputStyle.short(),
               placeholder: placeholder,
               required: true
@@ -101,6 +130,10 @@ defmodule DdbmDiscord.MatchEmbed do
         ]
       }
     }
+  end
+
+  defp truncate_modal_title(title) do
+    if String.length(title) <= 45, do: title, else: String.slice(title, 0, 42) <> "…"
   end
 
   ## Internal
@@ -115,18 +148,18 @@ defmodule DdbmDiscord.MatchEmbed do
         "✍️ **Opened by:** #{display_name(match.created_by, match.guild_id)}"
       end
 
-    subject_ids = Betting.subject_discord_ids(match)
+    subject_lines = subject_lines(match)
 
     subject_line =
-      case subject_ids do
+      case subject_lines do
         [] ->
           ""
 
         [subject] ->
-          "👤 **Playing:** #{display_name(subject, match.guild_id)}\n"
+          "👤 **Playing:** #{subject}\n"
 
         subjects ->
-          "👥 **Playing:** #{subjects |> Enum.map(&display_name(&1, match.guild_id)) |> Enum.join(" & ")}\n"
+          "👥 **Playing:** #{Enum.join(subjects, " & ")}\n"
       end
 
     instruction =
@@ -134,8 +167,44 @@ defmodule DdbmDiscord.MatchEmbed do
         do: "Riot settles the result automatically.",
         else: "Choose a side below; your stake is held until settlement."
 
-    "#{source_line}\n#{subject_line}#{instruction}"
+    "#{source_line}\n#{subject_line}#{game_time_line(match)}#{instruction}"
   end
+
+  defp subject_lines(%Match{subjects: subjects} = match)
+       when is_list(subjects) and subjects != [] do
+    Enum.map(subjects, fn subject ->
+      name = display_name(subject.discord_user_id, match.guild_id)
+
+      case Champions.icon_url(subject.champion_id) do
+        nil -> name
+        _icon -> "#{name} — **#{Champions.display_name(subject.champion_id)}**"
+      end
+    end)
+  end
+
+  defp subject_lines(%Match{} = match) do
+    Betting.subject_discord_ids(match)
+    |> Enum.map(&display_name(&1, match.guild_id))
+  end
+
+  defp thumbnail_for(%Match{subjects: [subject]}) do
+    Champions.icon_url(subject.champion_id)
+  end
+
+  defp thumbnail_for(%Match{}), do: nil
+
+  defp game_time_line(%Match{auto: true, game_started_at: started, game_ended_at: ended})
+       when not is_nil(started) and not is_nil(ended) do
+    seconds = max(DateTime.diff(ended, started, :second), 0)
+    "⏱️ Game length: #{div(seconds, 60)}m\n"
+  end
+
+  defp game_time_line(%Match{auto: true, game_started_at: started, game_ended_at: nil})
+       when not is_nil(started) do
+    "⏱️ In game since <t:#{unix(started)}:R>\n"
+  end
+
+  defp game_time_line(%Match{}), do: ""
 
   defp status_line(%Match{state: "open"} = match) do
     cond do
@@ -227,7 +296,7 @@ defmodule DdbmDiscord.MatchEmbed do
   defp bet_count(count), do: "#{count} bets"
 
   defp footer_text(%Match{} = match) do
-    "Market ##{match.id} • One bet per person • House matches up to #{Ddbm.Economy.Config.house_match_per_person()} • Win up to #{Ddbm.Economy.Config.max_payout_multiple()}× from the other side"
+    "Market ##{match.id} • One side per person • top up any time before lock • House matches up to #{Ddbm.Economy.Config.house_match_per_person()} • Win up to #{Ddbm.Economy.Config.max_payout_multiple()}× from the other side"
   end
 
   defp display_name(discord_id, guild_id) do

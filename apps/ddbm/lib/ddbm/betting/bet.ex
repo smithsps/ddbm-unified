@@ -40,6 +40,14 @@ defmodule Ddbm.Betting.Bet do
   end
 
   @doc false
+  def amount_changeset(bet, attrs) do
+    bet
+    |> cast(attrs, [:amount])
+    |> validate_required([:amount])
+    |> validate_number(:amount, greater_than: 0)
+  end
+
+  @doc false
   def status_changeset(bet, attrs) do
     bet
     |> cast(attrs, [:status, :payout])

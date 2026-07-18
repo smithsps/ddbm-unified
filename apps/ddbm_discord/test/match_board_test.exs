@@ -76,7 +76,8 @@ defmodule DdbmDiscord.MatchBoardTest do
     assert_receive {:create_message, @channel_id, results_opts}, 2_000
     assert results_opts[:content] =~ "resolved: **Simon**"
     refute results_opts[:content] =~ "resolved: **WIN**"
-    assert results_opts[:content] =~ "<@802> +200 coins (stake 100 + 100)"
+    assert results_opts[:content] =~ "<@802> won 100 coins"
+    refute results_opts[:content] =~ "stake"
   end
 
   test "settling a market nobody bet on deletes the embed and stays silent" do

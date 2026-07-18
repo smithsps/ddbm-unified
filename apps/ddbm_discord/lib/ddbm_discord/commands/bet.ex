@@ -56,6 +56,9 @@ defmodule DdbmDiscord.Commands.Bet do
       :already_bet ->
         "You've already placed a bet on this match."
 
+      :other_side ->
+        "You already bet on the other side — top-ups must stay on the same side."
+
       :insufficient_balance ->
         "You don't have enough coins for that bet."
 
@@ -146,11 +149,20 @@ defmodule DdbmDiscord.Commands.Bet do
         Helper.reply_ephemeral(interaction, "No open match found to bet on.")
 
       match ->
+        existing_bet = Betting.get_user_bet(match.id, user_id)
+
         case Betting.place_bet(match, user_id, side, amount) do
-          {:ok, _bet} ->
+          {:ok, bet} ->
+            reply =
+              if existing_bet do
+                "✅ Added **#{amount}** on **#{Betting.side_label(match, side)}** — your stake is now **#{bet.amount}**."
+              else
+                "✅ Bet **#{amount}** on **#{Betting.side_label(match, side)}** for match ##{match.id}."
+              end
+
             Helper.reply_ephemeral(
               interaction,
-              "✅ Bet **#{amount}** on **#{Betting.side_label(match, side)}** for match ##{match.id}."
+              reply
             )
 
           {:error, reason} ->
@@ -179,7 +191,7 @@ defmodule DdbmDiscord.Commands.Bet do
 
               "• Match ##{bet.match.id} **#{title}** — " <>
                 "#{Betting.side_label(bet.match, bet.side)} · #{bet.amount} escrowed · " <>
-                "estimated #{estimate.total} total if it wins"
+                "estimated #{estimate.winnings} profit if it wins"
             end)
 
           "🎟️ **Your active bets**\n" <> Enum.join(lines, "\n")

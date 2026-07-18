@@ -156,7 +156,7 @@ defmodule DdbmDiscord.MatchBoard do
       lines =
         Enum.map(winners, fn bet ->
           winnings = bet.payout || 0
-          "<@#{bet.user_id}> +#{bet.amount + winnings} coins (stake #{bet.amount} + #{winnings})"
+          "<@#{bet.user_id}> won #{winnings} coins"
         end)
 
       "#{header}\n" <> Enum.join(lines, "\n")
