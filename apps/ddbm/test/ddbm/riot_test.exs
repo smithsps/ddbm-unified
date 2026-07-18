@@ -61,6 +61,92 @@ defmodule Ddbm.RiotTest do
     assert %{puuid: ["has already been taken"]} = errors_on(changeset)
   end
 
+  test "rename_link trims the label and preserves display name uniqueness" do
+    {:ok, first} = Riot.upsert_link(%{discord_user_id: "1", display_name: "First"})
+    {:ok, second} = Riot.upsert_link(%{discord_user_id: "2", display_name: "Second"})
+
+    assert {:ok, renamed} = Riot.rename_link(first, "  Renamed  ")
+    assert renamed.display_name == "Renamed"
+
+    assert {:error, changeset} = Riot.rename_link(second, "Renamed")
+    assert %{display_name: ["has already been taken"]} = errors_on(changeset)
+  end
+
+  test "refresh_all_accounts updates names, clears stale errors, and records missing accounts" do
+    {:ok, link} = Riot.upsert_link(%{discord_user_id: "1", display_name: "Alice"})
+
+    {:ok, current} =
+      Riot.create_account(link, %{
+        puuid: "current",
+        game_name: "Old Name",
+        tag_line: "OLD",
+        platform_id: "NA1",
+        regional_route: "AMERICAS",
+        last_error: "stale error"
+      })
+
+    {:ok, missing} =
+      Riot.create_account(link, %{
+        puuid: "missing",
+        platform_id: "NA1",
+        regional_route: "AMERICAS"
+      })
+
+    Req.Test.stub(Client, fn conn ->
+      case conn.request_path do
+        "/riot/account/v1/accounts/by-puuid/current" ->
+          Req.Test.json(conn, %{
+            "puuid" => "current",
+            "gameName" => "New Name",
+            "tagLine" => "NEW"
+          })
+
+        "/riot/account/v1/accounts/by-puuid/missing" ->
+          conn |> Plug.Conn.put_status(404) |> Req.Test.json(%{})
+      end
+    end)
+
+    assert :ok = Riot.refresh_all_accounts()
+
+    assert %{game_name: "New Name", tag_line: "NEW", last_error: nil} =
+             Riot.get_account!(current.id)
+
+    assert Riot.get_account!(missing.id).last_error ==
+             "Riot account no longer exists (deleted/transferred)"
+  end
+
+  test "refresh_all_accounts halts immediately when Riot rate limits the sweep" do
+    {:ok, link} = Riot.upsert_link(%{discord_user_id: "1", display_name: "Alice"})
+
+    {:ok, first} =
+      Riot.create_account(link, %{
+        puuid: "first",
+        platform_id: "NA1",
+        regional_route: "AMERICAS"
+      })
+
+    {:ok, second} =
+      Riot.create_account(link, %{
+        puuid: "second",
+        game_name: "Unchanged",
+        platform_id: "NA1",
+        regional_route: "AMERICAS"
+      })
+
+    Req.Test.stub(Client, fn conn ->
+      assert conn.request_path == "/riot/account/v1/accounts/by-puuid/first"
+
+      conn
+      |> Plug.Conn.put_resp_header("retry-after", "2")
+      |> Plug.Conn.put_status(429)
+      |> Req.Test.json(%{})
+    end)
+
+    assert {:rate_limited, 2_000} = Riot.refresh_all_accounts()
+    assert Riot.get_account!(first.id).last_error == nil
+    assert Riot.get_account!(second.id).game_name == "Unchanged"
+  end
+
   test "privacy disables watch and a privacy-hidden account cannot be watched" do
     {:ok, link} = Riot.upsert_link(%{discord_user_id: "1", display_name: "Alice"})
 

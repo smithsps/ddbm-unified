@@ -15,6 +15,10 @@ defmodule DdbmWeb.AdminRiotLinksLive do
          |> assign(:search_results, [])
          |> assign(:selected_user, nil)
          |> assign(:showing_results, false)
+         |> assign(:editing_link_id, nil)
+         |> assign(:rename_form, rename_form())
+         |> assign(:adding_account_link_id, nil)
+         |> assign(:add_account_form, add_account_form())
          |> assign(:integration_available, Riot.integration_available?())
          |> stream_configure(:links, dom_id: &"riot-link-#{&1.id}")
          |> load_links()}
@@ -83,6 +87,70 @@ defmodule DdbmWeb.AdminRiotLinksLive do
     link = Riot.get_link!(id)
     result = Riot.set_link_enabled(link, not link.enabled)
     {:noreply, result_socket(socket, result, "Link updated.")}
+  end
+
+  def handle_event("edit_link", %{"id" => id}, socket) do
+    link = Riot.get_link!(id)
+
+    {:noreply,
+     socket
+     |> assign(
+       editing_link_id: link.id,
+       rename_form: rename_form(link.display_name)
+     )
+     |> load_links()}
+  end
+
+  def handle_event("cancel_rename", _, socket) do
+    {:noreply,
+     socket
+     |> assign(editing_link_id: nil, rename_form: rename_form())
+     |> load_links()}
+  end
+
+  def handle_event("rename_link", %{"rename" => params}, socket) do
+    link = Riot.get_link!(socket.assigns.editing_link_id)
+    result = Riot.rename_link(link, params["display_name"] || "")
+
+    socket =
+      if match?({:ok, _}, result),
+        do: assign(socket, editing_link_id: nil, rename_form: rename_form()),
+        else: socket
+
+    {:noreply, result_socket(socket, result, "Link renamed.")}
+  end
+
+  def handle_event("show_add_account", %{"id" => id}, socket) do
+    link = Riot.get_link!(id)
+
+    {:noreply,
+     socket
+     |> assign(
+       adding_account_link_id: link.id,
+       add_account_form: add_account_form()
+     )
+     |> load_links()}
+  end
+
+  def handle_event("cancel_add_account", _, socket) do
+    {:noreply,
+     socket
+     |> assign(adding_account_link_id: nil, add_account_form: add_account_form())
+     |> load_links()}
+  end
+
+  def handle_event("add_account", %{"account" => params}, socket) do
+    link = Riot.get_link!(socket.assigns.adding_account_link_id)
+
+    result =
+      Riot.add_account_by_riot_id(
+        link,
+        params["game_name"] || "",
+        params["tag_line"] || "",
+        params["platform_id"] || "NA1"
+      )
+
+    {:noreply, handle_add_account_result(socket, result)}
   end
 
   def handle_event("toggle_watch", %{"id" => id}, socket) do
@@ -218,6 +286,23 @@ defmodule DdbmWeb.AdminRiotLinksLive do
               </div>
               <div class="space-x-2">
                 <button
+                  id={"edit-link-#{link.id}"}
+                  phx-click="edit_link"
+                  phx-value-id={link.id}
+                  class="btn btn-xs"
+                >
+                  Edit
+                </button>
+                <button
+                  id={"show-add-account-#{link.id}"}
+                  phx-click="show_add_account"
+                  phx-value-id={link.id}
+                  class="btn btn-xs"
+                  disabled={!@integration_available}
+                >
+                  Add account
+                </button>
+                <button
                   id={"toggle-link-#{link.id}"}
                   phx-click="toggle_link"
                   phx-value-id={link.id}
@@ -236,6 +321,47 @@ defmodule DdbmWeb.AdminRiotLinksLive do
                 </button>
               </div>
             </div>
+
+            <.form
+              :if={@editing_link_id == link.id}
+              for={@rename_form}
+              phx-submit="rename_link"
+              id={"rename-link-form-#{link.id}"}
+              class="flex flex-col sm:flex-row gap-2 mb-4"
+            >
+              <.input field={@rename_form[:display_name]} label="Betting display label" />
+              <div class="flex gap-2 sm:items-end">
+                <button class="btn btn-primary btn-sm">Save</button>
+                <button type="button" phx-click="cancel_rename" class="btn btn-ghost btn-sm">
+                  Cancel
+                </button>
+              </div>
+            </.form>
+
+            <.form
+              :if={@adding_account_link_id == link.id}
+              for={@add_account_form}
+              phx-submit="add_account"
+              id={"add-account-form-#{link.id}"}
+              class="grid grid-cols-1 md:grid-cols-3 gap-3 mb-4"
+            >
+              <.input field={@add_account_form[:game_name]} label="Riot game name" />
+              <.input field={@add_account_form[:tag_line]} label="Tag line" />
+              <.input
+                field={@add_account_form[:platform_id]}
+                type="select"
+                label="Platform"
+                options={Enum.map(Ddbm.Riot.RiotAccount.platforms(), &{&1, &1})}
+              />
+              <div class="flex gap-2 md:col-span-3">
+                <button class="btn btn-primary btn-sm" disabled={!@integration_available}>
+                  Verify and add
+                </button>
+                <button type="button" phx-click="cancel_add_account" class="btn btn-ghost btn-sm">
+                  Cancel
+                </button>
+              </div>
+            </.form>
 
             <div
               :if={link.accounts == []}
@@ -340,6 +466,25 @@ defmodule DdbmWeb.AdminRiotLinksLive do
   defp handle_save_result(socket, {:error, reason}),
     do: put_flash(socket, :error, "Could not save Riot account: #{error_text(reason)}")
 
+  defp handle_add_account_result(socket, {:ok, _account}) do
+    socket
+    |> assign(adding_account_link_id: nil, add_account_form: add_account_form())
+    |> put_flash(:info, "Verified and added Riot account.")
+    |> load_links()
+  end
+
+  defp handle_add_account_result(socket, {:error, :not_found}),
+    do: put_flash(socket, :error, "That Riot ID was not found.")
+
+  defp handle_add_account_result(socket, {:error, :unsupported_platform}),
+    do: put_flash(socket, :error, "That League platform is not supported.")
+
+  defp handle_add_account_result(socket, {:error, :not_configured}),
+    do: put_flash(socket, :error, "Riot integration is unavailable.")
+
+  defp handle_add_account_result(socket, {:error, reason}),
+    do: put_flash(socket, :error, "Could not add Riot account: #{error_text(reason)}")
+
   defp result_socket(socket, {:ok, _}, message),
     do: socket |> put_flash(:info, message) |> load_links()
 
@@ -349,6 +494,7 @@ defmodule DdbmWeb.AdminRiotLinksLive do
   defp error_text(:watch_limit), do: "The 40-account watch budget would be exceeded."
   defp error_text(:privacy_hidden), do: "Privacy-hidden accounts cannot be watched."
   defp error_text(:not_found), do: "Riot could not find that account."
+  defp error_text(:unsupported_platform), do: "That League platform is not supported."
 
   defp error_text(%Ecto.Changeset{} = changeset),
     do: DdbmWeb.ChangesetErrors.to_sentence(changeset)
@@ -380,6 +526,16 @@ defmodule DdbmWeb.AdminRiotLinksLive do
       to_form(
         %{"display_name" => "", "game_name" => "", "tag_line" => "", "platform_id" => "NA1"},
         as: :link
+      )
+
+  defp rename_form(display_name \\ ""),
+    do: to_form(%{"display_name" => display_name}, as: :rename)
+
+  defp add_account_form,
+    do:
+      to_form(
+        %{"game_name" => "", "tag_line" => "", "platform_id" => "NA1"},
+        as: :account
       )
 
   defp reset_form(socket),

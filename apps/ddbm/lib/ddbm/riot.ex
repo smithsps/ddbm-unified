@@ -47,6 +47,12 @@ defmodule Ddbm.Riot do
     end
   end
 
+  def rename_link(%RiotLink{} = link, display_name) do
+    link
+    |> RiotLink.changeset(%{display_name: String.trim(display_name)})
+    |> Repo.update()
+  end
+
   def delete_link(link), do: Repo.delete(link)
 
   def set_link_enabled(%RiotLink{} = link, true) do
@@ -115,8 +121,33 @@ defmodule Ddbm.Riot do
 
   def refresh_account(%RiotAccount{} = account) do
     with {:ok, canonical} <- Client.account_by_puuid(account.puuid, account.regional_route) do
-      account |> RiotAccount.changeset(canonical) |> Repo.update()
+      account
+      |> RiotAccount.changeset(Map.put(canonical, :last_error, nil))
+      |> Repo.update()
     end
+  end
+
+  def refresh_all_accounts do
+    RiotAccount
+    |> order_by([a], asc: a.id)
+    |> Repo.all()
+    |> Enum.reduce_while(:ok, fn account, :ok ->
+      case refresh_account(account) do
+        {:ok, _account} ->
+          {:cont, :ok}
+
+        {:error, {:rate_limited, milliseconds}} ->
+          {:halt, {:rate_limited, milliseconds}}
+
+        {:error, :not_found} ->
+          record_refresh_error(account, "Riot account no longer exists (deleted/transferred)")
+          {:cont, :ok}
+
+        {:error, reason} ->
+          record_refresh_error(account, inspect(reason))
+          {:cont, :ok}
+      end
+    end)
   end
 
   @doc "Corrects an account's League platform and its derived regional route."
@@ -224,6 +255,12 @@ defmodule Ddbm.Riot do
 
   defp update_watch(account, enabled),
     do: account |> RiotAccount.changeset(%{auto_watch: enabled}) |> Repo.update()
+
+  defp record_refresh_error(account, message) do
+    account
+    |> RiotAccount.changeset(%{last_error: message})
+    |> Repo.update()
+  end
 
   defp preload_one(nil), do: nil
   defp preload_one(link), do: Repo.preload(link, :accounts)

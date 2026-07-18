@@ -52,7 +52,9 @@ config :ddbm, Oban,
        # Flip open matches to locked once their lock time passes
        {"* * * * *", Ddbm.Workers.MatchLockWorker},
        # Riot auto-betting: open/end-detect/resolve matches from the live feed
-       {"* * * * *", Ddbm.Workers.RiotBettingWorker}
+       {"* * * * *", Ddbm.Workers.RiotBettingWorker},
+       # Refresh cached Riot IDs daily at 4:30am UTC
+       {"30 4 * * *", Ddbm.Workers.RiotAccountRefreshWorker}
      ]},
     {Oban.Plugins.Pruner, max_age: 60 * 60 * 24 * 7},
     {Oban.Plugins.Lifeline, rescue_after: :timer.minutes(30)}

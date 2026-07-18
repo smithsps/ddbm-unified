@@ -469,7 +469,8 @@ defmodule Ddbm.Workers.RiotBettingWorker do
   defp defer_match(match, milliseconds),
     do: Betting.schedule_riot_poll(match, max(div(milliseconds, 1_000), 1))
 
-  defp allowed_queues, do: Application.get_env(:ddbm, :riot_betting_queues, [420, 440, 400, 490])
+  defp allowed_queues,
+    do: Application.get_env(:ddbm, :riot_betting_queues, [420, 440, 400, 490, 710])
 
   defp warn_missing_key_once do
     now = System.system_time(:second)

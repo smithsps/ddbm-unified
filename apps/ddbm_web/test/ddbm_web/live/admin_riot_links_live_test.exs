@@ -58,6 +58,57 @@ defmodule DdbmWeb.AdminRiotLinksLiveTest do
     assert has_element?(view, "#riot-account-#{hd(link.accounts).id}")
   end
 
+  test "admin renames a link and duplicate labels show an error", %{conn: conn} do
+    {link, _account} = account!()
+    {:ok, _other} = Riot.upsert_link(%{discord_user_id: "456", display_name: "Other"})
+    {:ok, view, _} = live(conn, ~p"/admin/riot-links")
+
+    view |> element("#edit-link-#{link.id}") |> render_click()
+    assert has_element?(view, "#rename-link-form-#{link.id}")
+
+    view
+    |> form("#rename-link-form-#{link.id}", rename: %{display_name: "Renamed"})
+    |> render_submit()
+
+    assert Riot.get_link!(link.id).display_name == "Renamed"
+    assert has_element?(view, "#riot-link-#{link.id} h3", "Renamed")
+
+    view |> element("#edit-link-#{link.id}") |> render_click()
+
+    view
+    |> form("#rename-link-form-#{link.id}", rename: %{display_name: "Other"})
+    |> render_submit()
+
+    assert Riot.get_link!(link.id).display_name == "Renamed"
+    assert has_element?(view, "#rename-link-form-#{link.id}")
+    assert has_element?(view, "#flash-error")
+  end
+
+  test "admin adds another Riot account directly to an existing link", %{conn: conn} do
+    {link, _account} = account!()
+
+    Req.Test.stub(Client, fn conn ->
+      assert conn.request_path == "/riot/account/v1/accounts/by-riot-id/Other/EUW"
+      Req.Test.json(conn, %{"puuid" => "p2", "gameName" => "Other", "tagLine" => "EUW"})
+    end)
+
+    {:ok, view, _} = live(conn, ~p"/admin/riot-links")
+    view |> element("#show-add-account-#{link.id}") |> render_click()
+    assert has_element?(view, "#add-account-form-#{link.id}")
+
+    view
+    |> form("#add-account-form-#{link.id}",
+      account: %{game_name: "Other", tag_line: "EUW", platform_id: "EUW1"}
+    )
+    |> render_submit()
+
+    refreshed = Riot.get_link!(link.id)
+    added = Enum.find(refreshed.accounts, &(&1.puuid == "p2"))
+    assert added.game_name == "Other"
+    assert added.platform_id == "EUW1"
+    assert has_element?(view, "#riot-account-#{added.id}")
+  end
+
   test "privacy turns watch off and hidden accounts reject watch", %{conn: conn} do
     {link, account} = account!()
     {:ok, view, _} = live(conn, ~p"/admin/riot-links")
