@@ -96,8 +96,11 @@ defmodule DdbmDiscord.MatchEmbed do
 
     placeholder =
       case existing_bet do
-        nil -> "Balance: #{balance} • e.g. 100"
-        bet -> "Adds to your #{bet.amount} on #{Betting.side_label(match, bet.side)} • Balance: #{balance}"
+        nil ->
+          "Balance: #{balance} • e.g. 100"
+
+        bet ->
+          "Adds to your #{bet.amount} on #{Betting.side_label(match, bet.side)} • Balance: #{balance}"
       end
 
     amount_modal_data(match.id, side, title, "Coins on #{side_label}", placeholder)
@@ -107,7 +110,13 @@ defmodule DdbmDiscord.MatchEmbed do
     label = label || if(side == "win", do: "WIN", else: "LOSE")
     placeholder = if is_integer(balance), do: "Balance: #{balance} • e.g. 100", else: "e.g. 100"
 
-    amount_modal_data(match_id, side, "#{label} • Match ##{match_id}", "Coins on #{label}", placeholder)
+    amount_modal_data(
+      match_id,
+      side,
+      "#{label} • Match ##{match_id}",
+      "Coins on #{label}",
+      placeholder
+    )
   end
 
   defp amount_modal_data(match_id, side, title, label, placeholder) do
@@ -168,7 +177,34 @@ defmodule DdbmDiscord.MatchEmbed do
         do: "Riot settles the result automatically.",
         else: "Choose a side below; your stake is held until settlement."
 
-    "#{source_line}\n#{subject_line}#{team_lines(match)}#{game_time_line(match)}#{instruction}"
+    "#{source_line}\n#{subject_line}#{team_lines(match)}#{game_time_line(match)}#{streak_line(match)}#{instruction}"
+  end
+
+  defp streak_line(%Match{streak_outcome: o, streak_count: c, streak_multiplier_bps: bps} = match)
+       when o in ["win", "lose"] and bps > 1000 do
+    subject = display_name(match.subject_discord_id, match.guild_id)
+
+    "🔥 **#{subject} is on a #{c}-game #{streak_word(o)} streak** — betting #{Betting.side_label(match, opposite_side(o))} pays **#{multiplier_label(bps)}×**\n"
+  end
+
+  defp streak_line(%Match{}), do: ""
+  defp streak_word("lose"), do: "loss"
+  defp streak_word("win"), do: "win"
+  defp opposite_side("lose"), do: "win"
+  defp opposite_side("win"), do: "lose"
+
+  defp multiplier_label(bps) do
+    whole = div(bps, 1000)
+    frac = rem(bps, 1000)
+
+    if frac == 0 do
+      "#{whole}"
+    else
+      fraction =
+        frac |> Integer.to_string() |> String.pad_leading(3, "0") |> String.trim_trailing("0")
+
+      "#{whole}.#{fraction}"
+    end
   end
 
   defp team_lines(%Match{riot_participants: participants} = match)

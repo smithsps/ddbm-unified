@@ -48,6 +48,9 @@ defmodule Ddbm.Betting.Match do
     field :type, :string, default: "prop"
     field :option_win_label, :string
     field :option_lose_label, :string
+    field :streak_outcome, :string
+    field :streak_count, :integer, default: 0
+    field :streak_multiplier_bps, :integer, default: 1000
 
     has_many :bets, Ddbm.Betting.Bet
     has_many :subjects, Ddbm.Betting.MatchSubject
@@ -82,7 +85,10 @@ defmodule Ddbm.Betting.Match do
       :auto_status,
       :type,
       :option_win_label,
-      :option_lose_label
+      :option_lose_label,
+      :streak_outcome,
+      :streak_count,
+      :streak_multiplier_bps
     ])
     |> validate_required([:guild_id, :title, :created_by, :state, :locks_at])
     |> validate_inclusion(:state, @states)

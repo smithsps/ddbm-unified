@@ -186,6 +186,46 @@ defmodule Ddbm.Betting do
   def side_label(%Match{} = match, "win"), do: match.option_win_label || "WIN"
   def side_label(%Match{} = match, "lose"), do: match.option_lose_label || "LOSE"
 
+  @doc "Returns {outcome, count} for the sole subject's current run of identical resolved-League outcomes, or nil."
+  def subject_streak(guild_id, discord_user_id) do
+    guild_id = to_string(guild_id)
+    id = to_string(discord_user_id)
+
+    subject_match_ids =
+      from(s in MatchSubject, where: s.discord_user_id == ^id, select: s.match_id)
+
+    outcomes =
+      Match
+      |> where([m], m.guild_id == ^guild_id and m.type == "league" and m.state == "resolved")
+      |> where([m], not is_nil(m.outcome))
+      |> where([m], m.subject_discord_id == ^id or m.id in subquery(subject_match_ids))
+      |> order_by([m], desc: m.inserted_at)
+      |> limit(30)
+      |> select([m], m.outcome)
+      |> Repo.all()
+
+    case outcomes do
+      [first | _] = list -> {first, length(Enum.take_while(list, &(&1 == first)))}
+      [] -> nil
+    end
+  end
+
+  @doc "Returns the configured streak payout multiplier in basis points for a streak count."
+  def streak_multiplier_bps(count) when is_integer(count) do
+    threshold = Config.streak_threshold()
+
+    if count >= threshold do
+      extra = count - threshold
+
+      min(
+        Config.streak_base_multiplier_bps() + extra * Config.streak_multiplier_step_bps(),
+        Config.streak_max_multiplier_bps()
+      )
+    else
+      1000
+    end
+  end
+
   ## Open
 
   @doc """
@@ -215,20 +255,29 @@ defmodule Ddbm.Betting do
             |> DateTime.add(locks_in * 60, :second)
             |> DateTime.truncate(:second)
 
+          subject_ids =
+            if type == "league", do: [to_string(attrs[:subject_discord_id])], else: []
+
+          match_attrs =
+            Map.merge(
+              %{
+                guild_id: to_string(attrs[:guild_id]),
+                title: match_title(type, attrs),
+                subject_discord_id:
+                  attrs[:subject_discord_id] && to_string(attrs[:subject_discord_id]),
+                created_by: to_string(created_by),
+                state: "open",
+                locks_at: locks_at,
+                auto_status: tracking.auto_status,
+                type: type,
+                option_win_label: labels.win,
+                option_lose_label: labels.lose
+              },
+              streak_attrs(attrs[:guild_id], subject_ids)
+            )
+
           %Match{}
-          |> Match.create_changeset(%{
-            guild_id: to_string(attrs[:guild_id]),
-            title: match_title(type, attrs),
-            subject_discord_id:
-              attrs[:subject_discord_id] && to_string(attrs[:subject_discord_id]),
-            created_by: to_string(created_by),
-            state: "open",
-            locks_at: locks_at,
-            auto_status: tracking.auto_status,
-            type: type,
-            option_win_label: labels.win,
-            option_lose_label: labels.lose
-          })
+          |> Match.create_changeset(match_attrs)
           |> Repo.insert()
           |> tap_ok(fn match -> notify(match.id, match.guild_id) end)
         end
@@ -323,29 +372,44 @@ defmodule Ddbm.Betting do
   idempotent across ticks).
   """
   def open_auto_match(%{locks_at: %DateTime{} = locks_at} = attrs) do
+    subject_ids =
+      case attrs[:subjects] do
+        subjects when is_list(subjects) and subjects != [] ->
+          subjects |> Enum.map(& &1.discord_user_id) |> Enum.uniq()
+
+        _ ->
+          [attrs[:subject_discord_id]]
+      end
+
+    match_attrs =
+      Map.merge(
+        %{
+          guild_id: to_string(attrs[:guild_id]),
+          title: attrs[:title],
+          subject_discord_id: attrs[:subject_discord_id] && to_string(attrs[:subject_discord_id]),
+          created_by: "system",
+          state: "open",
+          locks_at: locks_at,
+          auto: true,
+          riot_game_id: to_string(attrs[:riot_game_id]),
+          riot_platform_id: attrs[:riot_platform_id],
+          riot_match_id: attrs[:riot_match_id],
+          subject_puuid: attrs[:subject_puuid],
+          riot_regional_route: attrs[:riot_regional_route],
+          game_started_at: attrs[:game_started_at],
+          riot_participants: attrs[:riot_participants],
+          next_riot_poll_at:
+            DateTime.utc_now()
+            |> DateTime.truncate(:second)
+            |> DateTime.add(Ddbm.Riot.Config.tracking_poll_seconds(), :second),
+          auto_status: "watching",
+          type: "league"
+        },
+        streak_attrs(attrs[:guild_id], subject_ids)
+      )
+
     changeset =
-      Match.create_changeset(%Match{}, %{
-        guild_id: to_string(attrs[:guild_id]),
-        title: attrs[:title],
-        subject_discord_id: attrs[:subject_discord_id] && to_string(attrs[:subject_discord_id]),
-        created_by: "system",
-        state: "open",
-        locks_at: locks_at,
-        auto: true,
-        riot_game_id: to_string(attrs[:riot_game_id]),
-        riot_platform_id: attrs[:riot_platform_id],
-        riot_match_id: attrs[:riot_match_id],
-        subject_puuid: attrs[:subject_puuid],
-        riot_regional_route: attrs[:riot_regional_route],
-        game_started_at: attrs[:game_started_at],
-        riot_participants: attrs[:riot_participants],
-        next_riot_poll_at:
-          DateTime.utc_now()
-          |> DateTime.truncate(:second)
-          |> DateTime.add(Ddbm.Riot.Config.tracking_poll_seconds(), :second),
-        auto_status: "watching",
-        type: "league"
-      })
+      Match.create_changeset(%Match{}, match_attrs)
 
     Ecto.Multi.new()
     |> Ecto.Multi.insert(:match, changeset)
@@ -371,6 +435,24 @@ defmodule Ddbm.Betting do
   end
 
   def open_auto_match(_attrs), do: {:error, :missing_authoritative_lock}
+
+  defp streak_attrs(guild_id, [single_id]) do
+    case subject_streak(guild_id, single_id) do
+      {outcome, count} ->
+        bps = streak_multiplier_bps(count)
+
+        if bps > 1000 do
+          %{streak_outcome: outcome, streak_count: count, streak_multiplier_bps: bps}
+        else
+          %{}
+        end
+
+      nil ->
+        %{}
+    end
+  end
+
+  defp streak_attrs(_guild_id, _ids), do: %{}
 
   defp riot_game_conflict?(%Ecto.Changeset{errors: errors}) do
     Enum.any?(errors, fn {field, {_msg, opts}} ->
@@ -861,7 +943,7 @@ defmodule Ddbm.Betting do
       pool_balance = Economy.pool_balance(m.guild_id, Repo)
 
       %{winners: winners, losers: losers, pool_delta: pool_delta} =
-        compute_payouts(bets, outcome, pool_balance)
+        compute_payouts(bets, outcome, pool_balance, streak_opts(m))
 
       {:ok, updated} =
         m
@@ -944,7 +1026,7 @@ defmodule Ddbm.Betting do
   - No winners: all losing stakes flow into the pool (`pool_delta =
     losing_stakes`) instead of being burned.
   """
-  def compute_payouts(bets, outcome, pool_balance \\ 0) do
+  def compute_payouts(bets, outcome, pool_balance \\ 0, streak \\ nil) do
     {winners, losers} = Enum.split_with(bets, &(&1.side == outcome))
     winning_stakes = winners |> Enum.map(& &1.amount) |> Enum.sum()
     losing_stakes = losers |> Enum.map(& &1.amount) |> Enum.sum()
@@ -965,7 +1047,9 @@ defmodule Ddbm.Betting do
           raw_share = div(bet.amount * losing_stakes, winning_stakes)
           capped_share = min(raw_share, Config.max_payout_multiple() * bet.amount)
           house_floor = min(bet.amount, Config.house_match_per_person())
-          winnings = max(capped_share, house_floor)
+          base = max(capped_share, house_floor)
+          bonus = streak_bonus(base, outcome, streak)
+          winnings = base + bonus
 
           %{
             bet: bet,
@@ -999,13 +1083,34 @@ defmodule Ddbm.Betting do
     end
   end
 
+  defp streak_bonus(base, outcome, {bonus_side, bps})
+       when bonus_side == outcome and bps > 1000,
+       do: div(base * (bps - 1000), 1000)
+
+  defp streak_bonus(_, _, _), do: 0
+
+  defp streak_opts(%Match{streak_outcome: o, streak_multiplier_bps: bps})
+       when o in ["win", "lose"] and is_integer(bps) and bps > 1000,
+       do: {opposite_side(o), bps}
+
+  defp streak_opts(%Match{}), do: nil
+  defp opposite_side("win"), do: "lose"
+  defp opposite_side("lose"), do: "win"
+
   @doc """
   Estimates the selected bet's return if its side wins using the current match
   bets and house pool. The value can change as later bets are placed.
   """
   def potential_payout(%Match{} = match, %Bet{} = bet) do
     match = Repo.preload(match, :bets)
-    payouts = compute_payouts(match.bets, bet.side, Economy.pool_balance(match.guild_id))
+
+    payouts =
+      compute_payouts(
+        match.bets,
+        bet.side,
+        Economy.pool_balance(match.guild_id),
+        streak_opts(match)
+      )
 
     case Enum.find(payouts.winners, &(&1.bet.id == bet.id)) do
       nil -> %{stake: bet.amount, winnings: 0, total: bet.amount}
@@ -1032,7 +1137,13 @@ defmodule Ddbm.Betting do
             end)
         end
 
-      payouts = compute_payouts(hypothetical_bets, side, Economy.pool_balance(match.guild_id))
+      payouts =
+        compute_payouts(
+          hypothetical_bets,
+          side,
+          Economy.pool_balance(match.guild_id),
+          streak_opts(match)
+        )
 
       case Enum.find(payouts.winners, &(&1.bet.user_id == user_id)) do
         nil -> %{winnings: 0}

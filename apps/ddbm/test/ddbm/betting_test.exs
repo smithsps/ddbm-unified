@@ -27,6 +27,26 @@ defmodule Ddbm.BettingTest do
     LedgerEntry |> where([e], e.reason == ^reason) |> Repo.aggregate(:count)
   end
 
+  defp resolved_league_match!(subject_id, outcome, seconds_ago) do
+    timestamp =
+      DateTime.utc_now()
+      |> DateTime.add(-seconds_ago, :second)
+      |> DateTime.truncate(:second)
+
+    Repo.insert!(%Betting.Match{
+      guild_id: @guild,
+      title: "Resolved League match",
+      subject_discord_id: to_string(subject_id),
+      created_by: "system",
+      state: "resolved",
+      outcome: outcome,
+      locks_at: timestamp,
+      type: "league",
+      inserted_at: timestamp,
+      updated_at: timestamp
+    })
+  end
+
   defp riot_link!(discord_id, display_name, puuid \\ nil) do
     {:ok, link} = Riot.upsert_link(%{discord_user_id: discord_id, display_name: display_name})
 
@@ -481,6 +501,38 @@ defmodule Ddbm.BettingTest do
       assert Enum.map(result.winners, & &1.winnings) == [3, 3]
       assert %{pool_delta: 1, pool_draw: 0, minted: 2} = result
     end
+
+    test "streak bonus applies as house money" do
+      bets = [bet(1, "a", "win", 100), bet(2, "b", "lose", 100)]
+      base = Betting.compute_payouts(bets, "win", 0)
+      result = Betting.compute_payouts(bets, "win", 0, {"win", 1500})
+
+      assert [%{bet: %{user_id: "a"}, winnings: 150, total: 250}] = result.winners
+      assert result.minted + result.pool_draw == base.minted + base.pool_draw + 50
+    end
+
+    test "streak bonus applies only when the bonus side wins" do
+      bets = [bet(1, "a", "win", 100), bet(2, "b", "lose", 100)]
+
+      assert Betting.compute_payouts(bets, "lose", 0, {"win", 1500}) ==
+               Betting.compute_payouts(bets, "lose", 0)
+    end
+
+    test "nil and multipliers at or below one are no-ops" do
+      bets = [bet(1, "a", "win", 100), bet(2, "b", "lose", 100)]
+      base = Betting.compute_payouts(bets, "win", 0)
+
+      assert Betting.compute_payouts(bets, "win", 0, nil) == base
+      assert Betting.compute_payouts(bets, "win", 0, {"win", 1000}) == base
+    end
+
+    test "streak multiplier grows from the threshold and caps" do
+      assert Betting.streak_multiplier_bps(2) == 1000
+      assert Betting.streak_multiplier_bps(3) == 2000
+      assert Betting.streak_multiplier_bps(4) == 2500
+      assert Betting.streak_multiplier_bps(5) == 3000
+      assert Betting.streak_multiplier_bps(7) == 3000
+    end
   end
 
   describe "resolve_match/3 end-to-end payouts" do
@@ -755,6 +807,34 @@ defmodule Ddbm.BettingTest do
       assert MapSet.member?(ids, "g-1")
       assert MapSet.member?(ids, "g-2")
       refute MapSet.member?(ids, "g-3")
+    end
+
+    test "subject_streak/2 counts the current identical League outcome run" do
+      resolved_league_match!("streak-subject", "lose", 40)
+      resolved_league_match!("streak-subject", "lose", 30)
+      resolved_league_match!("streak-subject", "lose", 20)
+
+      assert Betting.subject_streak(@guild, "streak-subject") == {"lose", 3}
+
+      resolved_league_match!("streak-subject", "win", 10)
+
+      assert Betting.subject_streak(@guild, "streak-subject") == {"win", 1}
+    end
+
+    test "snapshots qualifying single-subject streaks when an auto match opens" do
+      resolved_league_match!("bonus-subject", "lose", 30)
+      resolved_league_match!("bonus-subject", "lose", 20)
+      resolved_league_match!("bonus-subject", "lose", 10)
+
+      streak_match = open_auto("streak-snapshot", subject: "bonus-subject")
+
+      assert streak_match.streak_outcome == "lose"
+      assert streak_match.streak_count == 3
+      assert streak_match.streak_multiplier_bps == 2000
+
+      plain_match = open_auto("no-streak-snapshot", subject: "new-subject")
+      assert plain_match.streak_outcome == nil
+      assert plain_match.streak_multiplier_bps == 1000
     end
   end
 

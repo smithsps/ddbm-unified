@@ -186,6 +186,15 @@ defmodule DdbmWeb.BettingLive do
         by {@match.creator_name}
       </p>
       <div
+        :if={@match.streak}
+        id={"match-streak-#{@match.id}"}
+        class={[
+          "mb-3 inline-flex items-center gap-1 rounded-full bg-warning/20 text-warning text-xs font-semibold px-2 py-1"
+        ]}
+      >
+        🔥 {@match.streak.count}-game {@match.streak.word} streak · {@match.streak.bonus_label} pays {@match.streak.multiplier_label}×
+      </div>
+      <div
         :if={@match.your_bet}
         id={"your-bet-#{@match.your_bet.id}"}
         class="mb-3 rounded-lg border border-primary/30 bg-primary/10 px-3 py-2 text-sm"
@@ -299,6 +308,7 @@ defmodule DdbmWeb.BettingLive do
       win_names: names(win_bets, guild_id),
       lose_names: names(lose_bets, guild_id),
       your_bet: your_bet,
+      streak: streak_info(match),
       status_label: status_label(match),
       status_class: status_class(match)
     }
@@ -353,6 +363,36 @@ defmodule DdbmWeb.BettingLive do
 
   defp display_name(discord_id, guild_id) do
     Discord.get_display_name(discord_id, guild_id) || "User #{discord_id}"
+  end
+
+  defp streak_info(%{streak_outcome: o, streak_count: c, streak_multiplier_bps: bps} = match)
+       when o in ["win", "lose"] and bps > 1000 do
+    %{
+      count: c,
+      word: streak_word(o),
+      multiplier_label: multiplier_label(bps),
+      bonus_label: Betting.side_label(match, opposite_side(o))
+    }
+  end
+
+  defp streak_info(_match), do: nil
+  defp streak_word("lose"), do: "loss"
+  defp streak_word("win"), do: "win"
+  defp opposite_side("lose"), do: "win"
+  defp opposite_side("win"), do: "lose"
+
+  defp multiplier_label(bps) do
+    whole = div(bps, 1000)
+    frac = rem(bps, 1000)
+
+    if frac == 0 do
+      "#{whole}"
+    else
+      fraction =
+        frac |> Integer.to_string() |> String.pad_leading(3, "0") |> String.trim_trailing("0")
+
+      "#{whole}.#{fraction}"
+    end
   end
 
   defp status_label(%{state: "open"} = match) do
