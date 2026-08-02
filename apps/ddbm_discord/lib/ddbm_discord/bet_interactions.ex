@@ -9,10 +9,11 @@ defmodule DdbmDiscord.BetInteractions do
   """
 
   require Logger
-  alias Ddbm.{Betting, Economy}
+  alias Ddbm.{Betting, BettingNotifications, Economy}
   alias DdbmDiscord.Commands.Bet
   alias DdbmDiscord.BetBuilder
   alias DdbmDiscord.MatchEmbed
+  alias DdbmDiscord.NotificationRole
   alias DdbmDiscord.Helpers.Interaction, as: Helper
 
   ## Buttons (interaction type 3)
@@ -24,11 +25,7 @@ defmodule DdbmDiscord.BetInteractions do
         Economy.ensure_starting_grant(user_id)
         balance = Economy.balance(user_id)
 
-        match =
-          case Integer.parse(match_id) do
-            {id, ""} -> Betting.get_match(id)
-            _ -> nil
-          end
+        match = scoped_match(interaction, match_id)
 
         case match do
           nil ->
@@ -59,6 +56,69 @@ defmodule DdbmDiscord.BetInteractions do
     end
   end
 
+  def handle_button(%{data: %{custom_id: "counter:" <> rest}} = interaction) do
+    user_id = to_string(interaction.member.user_id)
+
+    with [match_id, kind_text] <- String.split(rest, ":"),
+         kind when kind in [:call, :raise] <- counter_kind(kind_text),
+         %{} = match <- scoped_match(interaction, match_id) do
+      Economy.ensure_starting_grant(user_id)
+      balance = Economy.balance(user_id)
+      existing_bet = Betting.get_user_bet(match.id, user_id)
+
+      cond do
+        Betting.locked?(match) ->
+          Helper.reply_ephemeral(interaction, Bet.error_message(:locked))
+
+        true ->
+          case MatchEmbed.counterbet(match, kind) do
+            :balanced ->
+              Helper.reply_ephemeral(
+                interaction,
+                "The market is balanced now, so there is nothing to Call or Raise."
+              )
+
+            {:ok, side, _required} when not is_nil(existing_bet) and existing_bet.side != side ->
+              Helper.reply_ephemeral(
+                interaction,
+                "You already back the leading side. Side-switching isn't allowed; use its normal bet button to top up."
+              )
+
+            {:ok, side, required} ->
+              estimate = Betting.estimate_payout(match, user_id, side, min(required, balance))
+
+              builder =
+                BetBuilder.counter_message(
+                  match,
+                  side,
+                  kind,
+                  required,
+                  balance,
+                  existing_bet,
+                  estimate
+                )
+
+              Helper.reply_ephemeral_components(interaction, builder.content, builder.components)
+          end
+      end
+    else
+      _ -> Helper.reply_ephemeral(interaction, Bet.error_message(:not_found))
+    end
+  end
+
+  def handle_button(%{data: %{custom_id: "betnotify:" <> rest}} = interaction) do
+    user_id = to_string(interaction.member.user_id)
+
+    with [match_id, action] <- String.split(rest, ":"),
+         true <- action in ["toggle", "today", "mute"],
+         %{} <- scoped_match(interaction, match_id),
+         guild_id when not is_nil(guild_id) <- interaction.guild_id do
+      handle_notification(interaction, guild_id, user_id, action)
+    else
+      _ -> Helper.reply_ephemeral(interaction, Bet.error_message(:not_found))
+    end
+  end
+
   def handle_button(%{data: %{custom_id: "bb:" <> rest}} = interaction) do
     user_id = to_string(interaction.member.user_id)
 
@@ -74,8 +134,7 @@ defmodule DdbmDiscord.BetInteractions do
   def handle_button(%{data: %{custom_id: "confirm:" <> match_id}} = interaction) do
     confirmer = to_string(interaction.member.user_id)
 
-    with {id, ""} <- Integer.parse(match_id),
-         match when not is_nil(match) <- Betting.get_match(id) do
+    with match when not is_nil(match) <- scoped_match(interaction, match_id) do
       case Betting.confirm_resolution(match, confirmer) do
         {:ok, :resolved, updated} ->
           Helper.reply_ephemeral(
@@ -101,8 +160,8 @@ defmodule DdbmDiscord.BetInteractions do
     user_id = to_string(interaction.member.user_id)
 
     with [match_id, side] <- String.split(rest, ":"),
-         {id, ""} <- Integer.parse(match_id),
-         match when not is_nil(match) <- Betting.get_match(id) do
+         true <- side in ["win", "lose"],
+         match when not is_nil(match) <- scoped_match(interaction, match_id) do
       case parse_amount(extract_amount(interaction)) do
         {:ok, amount} ->
           case Betting.place_bet(match, user_id, side, amount) do
@@ -110,8 +169,8 @@ defmodule DdbmDiscord.BetInteractions do
               first_bet? = bet.amount == amount
 
               estimate =
-                id
-                |> Betting.get_match()
+                match.id
+                |> Betting.get_match(interaction.guild_id)
                 |> Betting.potential_payout(bet)
 
               Helper.reply_ephemeral(
@@ -156,7 +215,7 @@ defmodule DdbmDiscord.BetInteractions do
     with {id, ""} <- Integer.parse(match_id),
          {total, ""} <- Integer.parse(total_text),
          true <- total >= 0,
-         match when not is_nil(match) <- Betting.get_match(id) do
+         match when not is_nil(match) <- Betting.get_match(id, interaction.guild_id) do
       Economy.ensure_starting_grant(user_id)
       balance = Economy.balance(user_id)
       existing_bet = Betting.get_user_bet(id, user_id)
@@ -297,6 +356,70 @@ defmodule DdbmDiscord.BetInteractions do
     case Integer.parse(String.trim(value)) do
       {amount, ""} when amount > 0 -> {:ok, amount}
       _ -> :error
+    end
+  end
+
+  defp scoped_match(%{guild_id: guild_id}, match_id) when not is_nil(guild_id) do
+    with {id, ""} <- Integer.parse(match_id) do
+      Betting.get_match(id, guild_id)
+    else
+      _ -> nil
+    end
+  end
+
+  defp scoped_match(_interaction, _match_id), do: nil
+
+  defp counter_kind("call"), do: :call
+  defp counter_kind("raise"), do: :raise
+  defp counter_kind(_kind), do: nil
+
+  defp handle_notification(interaction, guild_id, user_id, "today") do
+    case BettingNotifications.enable_today(guild_id, user_id) do
+      {:ok, subscription} ->
+        case NotificationRole.add_betting(guild_id, user_id) do
+          :ok ->
+            Helper.reply_ephemeral(
+              interaction,
+              "🔔 Betting alerts are on until <t:#{DateTime.to_unix(subscription.expires_at)}:t>."
+            )
+
+          {:error, reason} ->
+            Logger.error("Failed to add daily betting role: #{inspect(reason)}")
+
+            Helper.reply_ephemeral(
+              interaction,
+              "🔔 Your alert preference was saved. Discord role sync will retry shortly."
+            )
+        end
+
+      {:error, reason} ->
+        Logger.error("Failed to save daily betting notification: #{inspect(reason)}")
+        Helper.reply_ephemeral(interaction, "Couldn't enable betting alerts right now.")
+    end
+  end
+
+  defp handle_notification(interaction, guild_id, user_id, "toggle") do
+    if BettingNotifications.subscribed?(guild_id, user_id) do
+      handle_notification(interaction, guild_id, user_id, "mute")
+    else
+      handle_notification(interaction, guild_id, user_id, "today")
+    end
+  end
+
+  defp handle_notification(interaction, guild_id, user_id, "mute") do
+    case NotificationRole.remove_betting(guild_id, user_id) do
+      :ok ->
+        {:ok, _existed?} = BettingNotifications.mute(guild_id, user_id)
+        Helper.reply_ephemeral(interaction, "🔕 Betting alerts are muted.")
+
+      {:error, :role_not_found} ->
+        # The desired state can still be persisted when the configured role was removed.
+        {:ok, _existed?} = BettingNotifications.mute(guild_id, user_id)
+        Helper.reply_ephemeral(interaction, "🔕 Betting alerts are muted.")
+
+      {:error, reason} ->
+        Logger.error("Failed to remove daily betting role: #{inspect(reason)}")
+        Helper.reply_ephemeral(interaction, "Couldn't mute alerts yet. Please try again.")
     end
   end
 end

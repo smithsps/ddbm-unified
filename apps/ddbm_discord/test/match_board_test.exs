@@ -17,8 +17,14 @@ defmodule DdbmDiscord.MatchBoardTest do
 
   setup do
     previous = Application.get_env(:ddbm_discord, :bot_channel_id)
+    previous_guild = Application.get_env(:ddbm_discord, :guild_id)
     Application.put_env(:ddbm_discord, :bot_channel_id, @channel_id)
-    on_exit(fn -> Application.put_env(:ddbm_discord, :bot_channel_id, previous) end)
+    Application.put_env(:ddbm_discord, :guild_id, 42)
+
+    on_exit(fn ->
+      Application.put_env(:ddbm_discord, :bot_channel_id, previous)
+      Application.put_env(:ddbm_discord, :guild_id, previous_guild)
+    end)
 
     start_supervised!(MatchBoard)
 
@@ -55,7 +61,7 @@ defmodule DdbmDiscord.MatchBoardTest do
     assert_receive {:create_message, @channel_id, opts}, 2_000
     assert [embed] = opts[:embeds]
     assert embed.footer.text =~ "Market ##{match.id}"
-    assert [_buttons_row] = opts[:components]
+    assert [_bet_buttons_row, _alert_buttons_row] = opts[:components]
 
     # The posted message id must be stored so later changes edit in place.
     wait_until(fn -> Betting.get_match(match.id).discord_message_id == "#{@message_id}" end)
@@ -78,6 +84,10 @@ defmodule DdbmDiscord.MatchBoardTest do
     refute results_opts[:content] =~ "resolved: **WIN**"
     assert results_opts[:content] =~ "<@802> won 100 coins"
     refute results_opts[:content] =~ "stake"
+
+    wait_until(fn ->
+      Betting.get_match(match.id).discord_result_message_id == "#{@message_id}"
+    end)
   end
 
   test "settling a market nobody bet on deletes the embed and stays silent" do

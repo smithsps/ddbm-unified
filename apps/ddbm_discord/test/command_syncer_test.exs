@@ -47,7 +47,7 @@ defmodule DdbmDiscord.CommandSyncerTest do
     bet = Enum.find(commands, &(&1.name == "bet"))
     subcommands = Enum.map(bet.options, & &1.name)
 
-    for sub <- ["league", "prop", "place", "mine", "lock", "resolve", "cancel"] do
+    for sub <- ["league", "prop", "place", "mine", "faq", "lock", "resolve", "cancel"] do
       assert sub in subcommands, "expected /bet #{sub} to be registered"
     end
 

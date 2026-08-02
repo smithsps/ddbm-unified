@@ -35,6 +35,63 @@ defmodule DdbmDiscord.BetBuilder do
     }
   end
 
+  @doc "Builds a counterbet builder from a Call/Raise snapshot."
+  def counter_message(
+        %Match{} = match,
+        side,
+        kind,
+        required,
+        balance,
+        existing_bet,
+        estimate
+      ) do
+    label = if kind == :raise, do: "Raise", else: "Call"
+
+    cond do
+      balance <= 0 ->
+        %{
+          content:
+            "#{label} requires **#{required}** coins on **#{Betting.side_label(match, side)}**, but your balance is zero. Use `/daily` to claim your daily coins.",
+          components: []
+        }
+
+      required > balance ->
+        existing_line =
+          if existing_bet,
+            do:
+              "You already have #{existing_bet.amount} on #{Betting.side_label(match, side)}; this all-in adds to it.",
+            else: nil
+
+        content =
+          [
+            "#{label} requires **#{required}** coins on **#{Betting.side_label(match, side)}**.",
+            "You have **#{balance}** coins available. You can explicitly confirm an all-in counter instead.",
+            existing_line
+          ]
+          |> Enum.reject(&is_nil/1)
+          |> Enum.join("\n")
+
+        button =
+          Button.interaction_button(
+            "✅ All-in counter: #{balance}",
+            custom_id(match.id, side, "place", balance),
+            style: ButtonStyle.success()
+          )
+
+        %{content: content, components: [ActionRow.action_row([button])]}
+
+      true ->
+        message = message(match, side, nil, required, balance, existing_bet, estimate)
+
+        %{
+          message
+          | content:
+              "**#{label} snapshot: #{required}** on the trailing side. Review and confirm below.\n" <>
+                message.content
+        }
+    end
+  end
+
   defp components(match, side, total, balance) do
     denominations =
       Enum.map(@denominations, fn denomination ->

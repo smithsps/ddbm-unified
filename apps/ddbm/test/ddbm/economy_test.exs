@@ -1,7 +1,7 @@
 defmodule Ddbm.EconomyTest do
   use Ddbm.DataCase, async: false
 
-  alias Ddbm.Economy
+  alias Ddbm.{Economy, Tokens}
   alias Ddbm.Economy.{Config, LedgerEntry}
   alias Ddbm.Discord.StreamSession
 
@@ -240,12 +240,27 @@ defmodule Ddbm.EconomyTest do
   end
 
   describe "day_ref/1 and economy-day boundary" do
-    test "the ref flips at 11:00 UTC" do
-      before = ~U[2026-01-01 10:59:00Z]
-      later = ~U[2026-01-01 11:01:00Z]
+    test "the ref flips at 09:00 UTC" do
+      before = ~U[2026-01-01 08:59:59Z]
+      later = ~U[2026-01-01 09:00:00Z]
 
       assert Economy.day_ref(before) == "2025-12-31"
       assert Economy.day_ref(later) == "2026-01-01"
+    end
+
+    test "the economy week flips on Monday at 09:00 UTC" do
+      assert Tokens.beginning_of_week(~U[2026-01-05 08:59:59Z]) ==
+               ~U[2025-12-29 09:00:00Z]
+
+      assert Tokens.beginning_of_week(~U[2026-01-05 09:00:00Z]) ==
+               ~U[2026-01-05 09:00:00Z]
+    end
+
+    test "moving the boundary produces the intended shortened cutover day" do
+      # A deployment between 09:00 and the former 11:00 boundary immediately
+      # enters the new economy day; no second ref is created later at 11:00.
+      assert Economy.day_ref(~U[2026-01-01 09:30:00Z]) == "2026-01-01"
+      assert Economy.day_ref(~U[2026-01-01 11:30:00Z]) == "2026-01-01"
     end
   end
 end

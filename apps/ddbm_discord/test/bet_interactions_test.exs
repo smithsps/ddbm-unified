@@ -8,7 +8,7 @@ defmodule DdbmDiscord.BetInteractionsTest do
   # SQLite cannot take concurrent writers, so DB-touching tests stay sync.
   use DdbmDiscord.DataCase, async: false
 
-  alias Ddbm.Betting
+  alias Ddbm.{Betting, BettingNotifications}
   alias Ddbm.Economy
   alias DdbmDiscord.Consumer
   alias DdbmDiscord.Commands.Bet, as: BetCommand
@@ -27,8 +27,10 @@ defmodule DdbmDiscord.BetInteractionsTest do
     match
   end
 
-  defp click(custom_id, user_id) do
-    Consumer.handle_event({:INTERACTION_CREATE, button_interaction(custom_id, user_id), nil})
+  defp click(custom_id, user_id, guild_id \\ 42) do
+    Consumer.handle_event(
+      {:INTERACTION_CREATE, button_interaction(custom_id, user_id, guild_id), nil}
+    )
   end
 
   defp submit_amount(match, side, user_id, value) do
@@ -122,6 +124,100 @@ defmodule DdbmDiscord.BetInteractionsTest do
     test "an unknown custom id gets an ephemeral error" do
       expect_ephemeral_reply(fn content -> assert content == "Unknown button." end)
       click("bogus:1:2", @bettor)
+    end
+
+    test "a forged cross-guild match button is rejected" do
+      match = open_match()
+
+      expect_ephemeral_reply(fn content -> assert content =~ "doesn't exist" end)
+      click("bet:#{match.id}:win", @bettor, 99)
+
+      assert Betting.get_user_bet(match.id, to_string(@bettor)) == nil
+    end
+  end
+
+  describe "Call and Raise shortcuts" do
+    test "Call reloads totals and opens a trailing-side builder with the exact snapshot" do
+      match = open_match()
+      {:ok, _} = Betting.place_bet(match, @other, "win", 60)
+
+      expect(DiscordApiMock, :create_interaction_response, fn _interaction, response ->
+        assert response.type == 4
+        assert response.data.flags == 64
+        assert response.data.content =~ "Call snapshot: 60"
+        assert response.data.content =~ "Betting on **NO**"
+
+        ids =
+          response.data.components
+          |> Enum.flat_map(& &1.components)
+          |> Enum.map(& &1.custom_id)
+
+        assert "bb:#{match.id}:lose:place:60" in ids
+        {:ok}
+      end)
+
+      click("counter:#{match.id}:call", @bettor)
+      assert Betting.get_user_bet(match.id, to_string(@bettor)) == nil
+    end
+
+    test "an unaffordable counter shows the requirement and explicit all-in confirmation" do
+      match = open_match()
+      {:ok, _} = Betting.place_bet(match, @other, "win", 400)
+      Economy.ensure_starting_grant(to_string(@bettor))
+
+      {:ok, _} =
+        Economy.debit(to_string(@bettor), 460, "admin_adjust", "counter-test")
+
+      expect(DiscordApiMock, :create_interaction_response, fn _interaction, response ->
+        assert response.data.content =~ "requires **400**"
+        assert response.data.content =~ "explicitly confirm an all-in counter"
+        [row] = response.data.components
+        [button] = row.components
+        assert button.label == "✅ All-in counter: 40"
+        assert button.custom_id == "bb:#{match.id}:lose:place:40"
+        {:ok}
+      end)
+
+      click("counter:#{match.id}:call", @bettor)
+    end
+
+    test "a leading-side bettor cannot use the counter shortcut to switch" do
+      match = open_match()
+      {:ok, _} = Betting.place_bet(match, @bettor, "win", 60)
+
+      expect_ephemeral_reply(fn content ->
+        assert content =~ "already back the leading side"
+        assert content =~ "Side-switching"
+      end)
+
+      click("counter:#{match.id}:raise", @bettor)
+    end
+  end
+
+  describe "daily betting notifications" do
+    test "notification bell toggles the pre-created role on and off" do
+      match = open_match()
+
+      expect(DiscordApiMock, :guild_roles, fn 42 ->
+        {:ok, [%{id: 777, name: "bet-notify-today"}]}
+      end)
+
+      expect(DiscordApiMock, :add_member_role, fn 42, @bettor, 777 -> {:ok} end)
+      expect_ephemeral_reply(fn content -> assert content =~ "Betting alerts are on" end)
+      click("betnotify:#{match.id}:toggle", @bettor)
+
+      assert [subscription] = BettingNotifications.list_active("42")
+      assert subscription.user_id == to_string(@bettor)
+
+      expect(DiscordApiMock, :guild_roles, fn 42 ->
+        {:ok, [%{id: 777, name: "bet-notify-today"}]}
+      end)
+
+      expect(DiscordApiMock, :remove_member_role, fn 42, @bettor, 777 -> {:ok} end)
+      expect_ephemeral_reply(fn content -> assert content =~ "alerts are muted" end)
+
+      click("betnotify:#{match.id}:toggle", @bettor)
+      assert BettingNotifications.list_active("42") == []
     end
   end
 
@@ -231,6 +327,24 @@ defmodule DdbmDiscord.BetInteractionsTest do
         guild_id: 42,
         member: %{user_id: @bettor},
         data: %{options: [%{type: 1, name: "mine", options: []}]}
+      })
+    end
+  end
+
+  describe "/bet faq" do
+    test "explains the rules in an ephemeral response" do
+      expect_ephemeral_reply(fn content ->
+        assert content =~ "Betting FAQ"
+        assert content =~ "Pick one side"
+        assert content =~ "Call"
+        assert content =~ "09:00 UTC"
+        assert content =~ "/bet mine"
+      end)
+
+      BetCommand.execute(%{
+        guild_id: 42,
+        member: %{user_id: @bettor},
+        data: %{options: [%{type: 1, name: "faq", options: []}]}
       })
     end
   end

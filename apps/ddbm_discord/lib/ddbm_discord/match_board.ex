@@ -19,8 +19,10 @@ defmodule DdbmDiscord.MatchBoard do
   use GenServer
   require Logger
 
-  alias Ddbm.Betting
-  alias DdbmDiscord.{DiscordApi, MatchEmbed, MessageUpsert}
+  alias Ddbm.{Betting, BettingNotifications}
+  alias DdbmDiscord.{DiscordApi, MatchEmbed, MessageUpsert, NotificationRole}
+
+  @reconcile_interval :timer.minutes(1)
 
   def start_link(opts) do
     GenServer.start_link(__MODULE__, opts, name: __MODULE__)
@@ -29,33 +31,57 @@ defmodule DdbmDiscord.MatchBoard do
   @impl true
   def init(_opts) do
     Betting.subscribe()
-    {:ok, %{announced: MapSet.new()}}
+    guild_id = Application.get_env(:ddbm_discord, :guild_id)
+    send(self(), :reconcile)
+
+    {:ok,
+     %{
+       guild_id: guild_id && to_string(guild_id),
+       guild_snowflake: guild_id,
+       reconcile_interval:
+         Application.get_env(:ddbm_discord, :match_board_reconcile_interval, @reconcile_interval)
+     }}
   end
 
   @impl true
-  def handle_info({:match_changed, match_id, _guild_id}, state) do
+  def handle_info({:match_changed, match_id, guild_id}, state) do
     state =
-      case Betting.get_match(match_id) do
-        nil -> state
-        match -> render(match, state)
+      if handles_guild?(state, guild_id) do
+        case Betting.get_match(match_id, guild_id) do
+          nil -> state
+          match -> render(match, state)
+        end
+      else
+        state
       end
 
     {:noreply, state}
   end
 
   @impl true
-  def handle_info({:betting_notice, _guild_id, text}, state) do
-    case betting_channel_id() do
-      nil ->
-        :ok
+  def handle_info({:betting_notice, guild_id, text}, state) do
+    if handles_guild?(state, guild_id) do
+      case betting_channel_id() do
+        nil ->
+          :ok
 
-      channel_id ->
-        case DiscordApi.create_message(channel_id, content: text) do
-          {:ok, _} -> :ok
-          {:error, error} -> Logger.error("MatchBoard: failed to post notice: #{inspect(error)}")
-        end
+        channel_id ->
+          case DiscordApi.create_message(channel_id, content: text) do
+            {:ok, _} ->
+              :ok
+
+            {:error, error} ->
+              Logger.error("MatchBoard: failed to post notice: #{inspect(error)}")
+          end
+      end
     end
 
+    {:noreply, state}
+  end
+
+  def handle_info(:reconcile, state) do
+    state = reconcile(state)
+    Process.send_after(self(), :reconcile, state.reconcile_interval)
     {:noreply, state}
   end
 
@@ -83,7 +109,8 @@ defmodule DdbmDiscord.MatchBoard do
 
       true ->
         upsert_message(channel_id, match)
-        maybe_announce_result(channel_id, match, state)
+        maybe_announce_result(channel_id, match)
+        state
     end
   end
 
@@ -110,13 +137,17 @@ defmodule DdbmDiscord.MatchBoard do
   defp upsert_message(channel_id, match) do
     embed = MatchEmbed.embed(match)
     components = MatchEmbed.components(match)
+    options = market_message_options(match, embed, components)
 
-    case MessageUpsert.upsert(channel_id, match.discord_message_id,
-           embeds: [embed],
-           components: components
-         ) do
+    case MessageUpsert.upsert(channel_id, match.discord_message_id, options) do
       {:created, message} ->
-        Betting.set_discord_message(match, %{discord_message_id: to_string(message.id)})
+        case Betting.set_discord_message(match, %{discord_message_id: to_string(message.id)}) do
+          {:ok, _match} ->
+            :ok
+
+          {:error, error} ->
+            Logger.error("MatchBoard: failed to persist embed id: #{inspect(error)}")
+        end
 
       {:updated, _message} ->
         :ok
@@ -130,16 +161,109 @@ defmodule DdbmDiscord.MatchBoard do
     end
   end
 
-  defp maybe_announce_result(channel_id, %{state: "resolved"} = match, state) do
-    if MapSet.member?(state.announced, match.id) do
-      state
-    else
-      DiscordApi.create_message(channel_id, content: results_message(match))
-      %{state | announced: MapSet.put(state.announced, match.id)}
+  defp maybe_announce_result(
+         channel_id,
+         %{state: "resolved", discord_result_message_id: nil} = match
+       ) do
+    case DiscordApi.create_message(channel_id, content: results_message(match)) do
+      {:ok, message} ->
+        case Betting.set_discord_message(match, %{
+               discord_result_message_id: to_string(message.id)
+             }) do
+          {:ok, _match} ->
+            :ok
+
+          {:error, error} ->
+            Logger.error("MatchBoard: failed to persist result id: #{inspect(error)}")
+        end
+
+      {:error, error} ->
+        Logger.error(
+          "MatchBoard: failed to announce result for match #{match.id}: #{inspect(error)}"
+        )
     end
   end
 
-  defp maybe_announce_result(_channel_id, _match, state), do: state
+  defp maybe_announce_result(_channel_id, _match), do: :ok
+
+  defp reconcile(%{guild_id: nil} = state), do: state
+
+  defp reconcile(state) do
+    active_matches = Betting.list_active_matches(state.guild_id)
+    pending_results = BettingNotifications.list_pending_result_matches(state.guild_id)
+
+    Enum.each(active_matches ++ pending_results, &render(&1, state))
+    reconcile_notification_roles(state)
+    state
+  rescue
+    error ->
+      Logger.error("MatchBoard: reconciliation failed: #{Exception.message(error)}")
+      state
+  end
+
+  defp reconcile_notification_roles(state) do
+    now = DateTime.utc_now()
+
+    Enum.each(BettingNotifications.list_expired(state.guild_id, now), fn subscription ->
+      case NotificationRole.remove_betting(state.guild_snowflake, subscription.user_id) do
+        :ok ->
+          BettingNotifications.delete(subscription)
+
+        {:error, :role_not_found} ->
+          BettingNotifications.delete(subscription)
+
+        {:error, error} ->
+          Logger.error(
+            "MatchBoard: failed to remove expired betting role from #{subscription.user_id}: #{inspect(error)}"
+          )
+      end
+    end)
+
+    Enum.each(BettingNotifications.list_active(state.guild_id, now), fn subscription ->
+      case NotificationRole.add_betting(state.guild_snowflake, subscription.user_id) do
+        :ok ->
+          :ok
+
+        {:error, error} ->
+          Logger.error(
+            "MatchBoard: failed to reconcile betting role for #{subscription.user_id}: #{inspect(error)}"
+          )
+      end
+    end)
+  end
+
+  defp market_message_options(match, embed, components) do
+    base = [embeds: [embed], components: components]
+
+    case notification_mention(match) do
+      nil -> base
+      mention -> Keyword.merge(base, content: mention, allowed_mentions: %{parse: ["roles"]})
+    end
+  end
+
+  # Content is only supplied on initial creation. Discord edits therefore never
+  # generate another role notification even though the original mention stays visible.
+  defp notification_mention(%{discord_message_id: nil, state: "open"} = match) do
+    if DateTime.diff(match.locks_at, DateTime.utc_now(), :second) >= 60 and
+         BettingNotifications.active?(match.guild_id) do
+      case NotificationRole.betting_role_id(snowflake(match.guild_id)) do
+        {:ok, role_id} ->
+          "<@&#{role_id}> A new betting market is open."
+
+        {:error, error} ->
+          Logger.error("MatchBoard: betting notification role unavailable: #{inspect(error)}")
+          nil
+      end
+    end
+  end
+
+  defp notification_mention(_match), do: nil
+
+  defp handles_guild?(%{guild_id: nil}, _guild_id), do: true
+  defp handles_guild?(state, guild_id), do: state.guild_id == to_string(guild_id)
+
+  defp snowflake(value) when is_integer(value), do: value
+  defp snowflake(value) when is_binary(value), do: String.to_integer(value)
 
   # Reads the *stored* resolution results (bet status/payout written by the
   # payout transaction) rather than recomputing: with overflow pools a

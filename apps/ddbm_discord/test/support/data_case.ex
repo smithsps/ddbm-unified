@@ -30,11 +30,11 @@ defmodule DdbmDiscord.DataCase do
   @doc """
   Builds a minimal button-click interaction (type 3) as the consumer sees it.
   """
-  def button_interaction(custom_id, user_id) do
+  def button_interaction(custom_id, user_id, guild_id \\ 42) do
     %{
       type: 3,
       user: nil,
-      guild_id: nil,
+      guild_id: guild_id,
       member: %{user_id: user_id},
       data: %{custom_id: custom_id}
     }
@@ -43,11 +43,11 @@ defmodule DdbmDiscord.DataCase do
   @doc """
   Builds a minimal modal-submit interaction (type 5) with one text input.
   """
-  def modal_interaction(custom_id, user_id, input_id, value) do
+  def modal_interaction(custom_id, user_id, input_id, value, guild_id \\ 42) do
     %{
       type: 5,
       user: nil,
-      guild_id: nil,
+      guild_id: guild_id,
       member: %{user_id: user_id},
       data: %{
         custom_id: custom_id,

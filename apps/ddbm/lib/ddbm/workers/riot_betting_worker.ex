@@ -240,8 +240,14 @@ defmodule Ddbm.Workers.RiotBettingWorker do
 
         :missing ->
           case Betting.record_riot_tracking_miss(match) do
-            {:ok, updated} -> end_game(updated)
-            error -> error
+            {:ok, %{riot_tracking_misses: misses} = updated} when misses >= 2 ->
+              end_game(updated)
+
+            {:ok, _updated} ->
+              :ok
+
+            error ->
+              error
           end
 
         {:error, {:rate_limited, ms}} ->

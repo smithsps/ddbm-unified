@@ -13,7 +13,7 @@ defmodule Ddbm.Betting do
   alias Ddbm.Economy
   alias Ddbm.Economy.Config
   alias Ddbm.Admin
-  alias Ddbm.Betting.{Match, MatchSubject, Bet}
+  alias Ddbm.Betting.{Match, MatchSubject, Bet, Settlement}
 
   @pubsub Ddbm.PubSub
   @topic "betting"
@@ -54,6 +54,13 @@ defmodule Ddbm.Betting do
   def get_match(id) do
     Match
     |> Repo.get(id)
+    |> Repo.preload([:bets, :subjects])
+  end
+
+  @doc "Gets a match only when it belongs to the supplied guild."
+  def get_match(id, guild_id) do
+    Match
+    |> Repo.get_by(id: id, guild_id: to_string(guild_id))
     |> Repo.preload([:bets, :subjects])
   end
 
@@ -271,7 +278,9 @@ defmodule Ddbm.Betting do
                 auto_status: tracking.auto_status,
                 type: type,
                 option_win_label: labels.win,
-                option_lose_label: labels.lose
+                option_lose_label: labels.lose,
+                house_match_per_person: Config.house_match_per_person(),
+                max_payout_multiple: Config.max_payout_multiple()
               },
               streak_attrs(attrs[:guild_id], subject_ids)
             )
@@ -355,7 +364,15 @@ defmodule Ddbm.Betting do
   end
 
   defp match_locks_in(attrs, _tracking) do
-    {:ok, attrs[:locks_in_minutes] || Config.default_locks_in_minutes()}
+    locks_in =
+      case attrs[:locks_in_minutes] do
+        nil -> Config.default_locks_in_minutes()
+        value -> value
+      end
+
+    if is_integer(locks_in) and locks_in >= 0,
+      do: {:ok, locks_in},
+      else: {:error, :invalid_lock_duration}
   end
 
   @doc """
@@ -403,7 +420,9 @@ defmodule Ddbm.Betting do
             |> DateTime.truncate(:second)
             |> DateTime.add(Ddbm.Riot.Config.tracking_poll_seconds(), :second),
           auto_status: "watching",
-          type: "league"
+          type: "league",
+          house_match_per_person: Config.house_match_per_person(),
+          max_payout_multiple: Config.max_payout_multiple()
         },
         streak_attrs(attrs[:guild_id], subject_ids)
       )
@@ -496,39 +515,63 @@ defmodule Ddbm.Betting do
   def schedule_riot_poll(%Match{} = match, seconds) do
     now = DateTime.utc_now() |> DateTime.truncate(:second)
 
-    match
-    |> Match.auto_status_changeset(%{
-      last_riot_poll_at: now,
-      next_riot_poll_at: DateTime.add(now, seconds, :second)
-    })
-    |> Repo.update()
+    Match
+    |> where([m], m.id == ^match.id and m.state in ["open", "locked"])
+    |> where([m], m.auto_status == ^match.auto_status)
+    |> Repo.update_all(
+      set: [
+        last_riot_poll_at: now,
+        next_riot_poll_at: DateTime.add(now, seconds, :second),
+        updated_at: now
+      ]
+    )
+    |> case do
+      {1, _} -> {:ok, Repo.get!(Match, match.id)}
+      {0, _} -> {:error, :stale_poll}
+    end
   end
 
   @doc "Records a successful spectator check and clears consecutive misses."
   def record_riot_tracking_success(%Match{} = match) do
-    now = DateTime.utc_now() |> DateTime.truncate(:second)
-
-    match
-    |> Match.auto_status_changeset(%{
-      riot_tracking_misses: 0,
-      last_riot_poll_at: now,
-      next_riot_poll_at: DateTime.add(now, Ddbm.Riot.Config.tracking_poll_seconds(), :second)
-    })
-    |> Repo.update()
+    update_tracking_counter(match.id, fn current, now ->
+      current
+      |> Match.auto_status_changeset(%{
+        riot_tracking_misses: 0,
+        last_riot_poll_at: now,
+        next_riot_poll_at: DateTime.add(now, Ddbm.Riot.Config.tracking_poll_seconds(), :second)
+      })
+      |> Repo.update()
+    end)
   end
 
   @doc "Records one conclusive spectator miss and schedules confirmation."
   def record_riot_tracking_miss(%Match{} = match) do
-    current = Repo.get!(Match, match.id)
-    now = DateTime.utc_now() |> DateTime.truncate(:second)
+    update_tracking_counter(match.id, fn current, now ->
+      current
+      |> Match.auto_status_changeset(%{
+        riot_tracking_misses: current.riot_tracking_misses + 1,
+        last_riot_poll_at: now,
+        next_riot_poll_at: DateTime.add(now, Ddbm.Riot.Config.tracking_poll_seconds(), :second)
+      })
+      |> Repo.update()
+    end)
+  end
 
-    current
-    |> Match.auto_status_changeset(%{
-      riot_tracking_misses: current.riot_tracking_misses + 1,
-      last_riot_poll_at: now,
-      next_riot_poll_at: DateTime.add(now, Ddbm.Riot.Config.tracking_poll_seconds(), :second)
-    })
-    |> Repo.update()
+  defp update_tracking_counter(match_id, fun) do
+    Repo.transaction(fn ->
+      current = lock_match_row!(Repo, match_id)
+
+      if current.state not in ["open", "locked"] or current.auto_status != "watching" do
+        Repo.rollback(:not_watching)
+      end
+
+      now = DateTime.utc_now() |> DateTime.truncate(:second)
+
+      case fun.(current, now) do
+        {:ok, updated} -> updated
+        {:error, reason} -> Repo.rollback(reason)
+      end
+    end)
   end
 
   @doc "Lists every auto-resolvable match awaiting a Riot result."
@@ -558,7 +601,7 @@ defmodule Ddbm.Betting do
   """
   def attach_riot_match(%Match{} = match, attrs) do
     Repo.transaction(fn ->
-      current = Repo.get!(Match, match.id)
+      current = lock_match_row!(Repo, match.id)
 
       if current.state not in ["open", "locked"] or current.auto_status != "searching" do
         Repo.rollback(:not_searching)
@@ -603,12 +646,20 @@ defmodule Ddbm.Betting do
   the result-poll timeout can be measured.
   """
   def mark_game_ended(%Match{} = match, %DateTime{} = ended_at) do
-    match
-    |> Match.auto_status_changeset(%{
-      auto_status: "awaiting_result",
-      game_ended_at: DateTime.truncate(ended_at, :second)
-    })
-    |> Repo.update()
+    Repo.transaction(fn ->
+      current = lock_match_row!(Repo, match.id)
+
+      if current.state not in ["open", "locked"] or current.auto_status != "watching" do
+        Repo.rollback(:not_watching)
+      end
+
+      current
+      |> Match.auto_status_changeset(%{
+        auto_status: "awaiting_result",
+        game_ended_at: DateTime.truncate(ended_at, :second)
+      })
+      |> Repo.update!()
+    end)
     |> tap_ok(fn m -> notify(m.id, m.guild_id) end)
   end
 
@@ -619,9 +670,17 @@ defmodule Ddbm.Betting do
   cancel it.
   """
   def mark_abandoned(%Match{} = match) do
-    match
-    |> Match.auto_status_changeset(%{auto_status: "abandoned"})
-    |> Repo.update()
+    Repo.transaction(fn ->
+      current = lock_match_row!(Repo, match.id)
+
+      if current.state not in ["open", "locked"] or current.auto_status != "awaiting_result" do
+        Repo.rollback(:not_awaiting_result)
+      end
+
+      current
+      |> Match.auto_status_changeset(%{auto_status: "abandoned"})
+      |> Repo.update!()
+    end)
     |> tap_ok(fn m ->
       notify(m.id, m.guild_id)
 
@@ -721,7 +780,7 @@ defmodule Ddbm.Betting do
   defp validate_amount(_), do: {:error, :invalid_amount}
 
   defp reload_open_match(repo, match_id) do
-    case repo.get(Match, match_id) do
+    case lock_match_row(repo, match_id) do
       nil ->
         {:error, :not_found}
 
@@ -771,19 +830,18 @@ defmodule Ddbm.Betting do
 
   @doc "Transitions an open match to locked. Actor must be creator or admin."
   def lock_match(%Match{} = match, actor) do
-    cond do
-      not can_manage?(match, actor) ->
-        {:error, :unauthorized}
+    actor = to_string(actor)
 
-      match.state != "open" ->
-        {:error, :not_open}
+    Repo.transaction(fn ->
+      current = lock_match_row!(Repo, match.id)
 
-      true ->
-        match
-        |> Match.state_changeset(%{state: "locked"})
-        |> Repo.update()
-        |> tap_ok(fn m -> notify(m.id, m.guild_id) end)
-    end
+      cond do
+        not can_manage?(current, actor) -> Repo.rollback(:unauthorized)
+        current.state != "open" -> Repo.rollback(:not_open)
+        true -> current |> Match.state_changeset(%{state: "locked"}) |> Repo.update!()
+      end
+    end)
+    |> tap_ok(fn m -> notify(m.id, m.guild_id) end)
   end
 
   @doc """
@@ -792,18 +850,25 @@ defmodule Ddbm.Betting do
   matches that were locked and broadcasts each so its embed flips to yellow.
   """
   def auto_lock_due_matches(now \\ DateTime.utc_now()) do
-    due =
+    due_ids =
       Match
       |> where([m], m.state == "open" and m.locks_at <= ^now)
+      |> select([m], m.id)
       |> Repo.all()
 
-    Enum.flat_map(due, fn match ->
-      case match |> Match.state_changeset(%{state: "locked"}) |> Repo.update() do
-        {:ok, locked} ->
+    Enum.flat_map(due_ids, fn match_id ->
+      {count, _} =
+        Match
+        |> where([m], m.id == ^match_id and m.state == "open" and m.locks_at <= ^now)
+        |> Repo.update_all(set: [state: "locked", updated_at: DateTime.utc_now()])
+
+      case count do
+        1 ->
+          locked = Repo.get!(Match, match_id)
           notify(locked.id, locked.guild_id)
           [locked]
 
-        _ ->
+        0 ->
           []
       end
     end)
@@ -826,37 +891,37 @@ defmodule Ddbm.Betting do
   def resolve_match(%Match{} = match, outcome, actor) do
     actor = to_string(actor)
 
-    cond do
-      outcome not in ["win", "lose"] ->
-        {:error, :invalid_outcome}
+    if outcome not in ["win", "lose"] do
+      {:error, :invalid_outcome}
+    else
+      Repo.transaction(fn ->
+        current = lock_match_row!(Repo, match.id)
 
-      not can_manage?(match, actor) ->
-        {:error, :unauthorized}
+        cond do
+          not can_manage?(current, actor) ->
+            Repo.rollback(:unauthorized)
 
-      match.state not in ["open", "locked"] ->
-        {:error, :not_resolvable}
+          current.state not in ["open", "locked"] or pending_confirmation?(current) ->
+            Repo.rollback(:not_resolvable)
 
-      resolver_has_stake?(match.id, actor) ->
-        # Hold pending a second party's confirmation.
-        match
-        |> Match.state_changeset(%{
-          state: "locked",
-          outcome: outcome,
-          resolved_by: actor,
-          confirmed_by: nil
-        })
-        |> Repo.update()
-        |> case do
-          {:ok, updated} ->
-            notify(updated.id, updated.guild_id)
-            {:ok, :pending_confirmation, updated}
+          resolver_has_stake?(Repo, current.id, actor) ->
+            updated =
+              current
+              |> Match.state_changeset(%{
+                state: "locked",
+                outcome: outcome,
+                resolved_by: actor,
+                confirmed_by: nil
+              })
+              |> Repo.update!()
 
-          error ->
-            error
+            {:pending_confirmation, updated}
+
+          true ->
+            {:resolved, settle_within(Repo, current, outcome, actor, nil)}
         end
-
-      true ->
-        pay_out(match, outcome, actor, nil)
+      end)
+      |> normalize_resolution_result()
     end
   end
 
@@ -868,19 +933,25 @@ defmodule Ddbm.Betting do
   def confirm_resolution(%Match{} = match, confirmer) do
     confirmer = to_string(confirmer)
 
-    cond do
-      not pending_confirmation?(match) ->
-        {:error, :not_pending}
+    Repo.transaction(fn ->
+      current = lock_match_row!(Repo, match.id)
 
-      confirmer == to_string(match.resolved_by) ->
-        {:error, :cannot_self_confirm}
+      cond do
+        not pending_confirmation?(current) ->
+          Repo.rollback(:not_pending)
 
-      not (Admin.admin?(confirmer) or resolver_has_stake?(match.id, confirmer)) ->
-        {:error, :unauthorized}
+        confirmer == to_string(current.resolved_by) ->
+          Repo.rollback(:cannot_self_confirm)
 
-      true ->
-        pay_out(match, match.outcome, match.resolved_by, confirmer)
-    end
+        not (Admin.admin?(confirmer) or resolver_has_stake?(Repo, current.id, confirmer)) ->
+          Repo.rollback(:unauthorized)
+
+        true ->
+          {:resolved,
+           settle_within(Repo, current, current.outcome, current.resolved_by, confirmer)}
+      end
+    end)
+    |> normalize_resolution_result()
   end
 
   @doc """
@@ -895,8 +966,7 @@ defmodule Ddbm.Betting do
     cond do
       outcome not in ["win", "lose"] -> {:error, :invalid_outcome}
       not Admin.admin?(actor) -> {:error, :unauthorized}
-      match.state not in ["open", "locked"] -> {:error, :not_resolvable}
-      true -> pay_out(match, outcome, actor, actor)
+      true -> settle_transaction(match.id, outcome, actor, actor)
     end
   end
 
@@ -909,77 +979,121 @@ defmodule Ddbm.Betting do
   Returns `{:ok, :resolved, match}` or `{:error, reason}`.
   """
   def system_resolve_match(%Match{} = match, outcome) do
-    cond do
-      outcome not in ["win", "lose"] ->
-        {:error, :invalid_outcome}
-
-      match.state not in ["open", "locked"] ->
-        {:error, :not_resolvable}
-
-      true ->
-        pay_out(match, outcome, "system", nil)
-    end
+    if outcome in ["win", "lose"],
+      do: settle_transaction(match.id, outcome, "system", nil),
+      else: {:error, :invalid_outcome}
   end
 
-  defp resolver_has_stake?(match_id, user_id) do
+  defp resolver_has_stake?(repo, match_id, user_id) do
     Bet
     |> where([b], b.match_id == ^match_id and b.user_id == ^to_string(user_id))
-    |> Repo.exists?()
+    |> repo.exists?()
   end
 
-  # Runs the whole resolution in one transaction: re-guard state, read the
-  # guild's overflow pool, compute payouts, update the match, pay winners, mark
-  # losers, and apply the pool movement. Idempotent by state guard + the ledger
-  # unique index (ref = bet id for payouts, "match:<id>" for pool entries).
-  defp pay_out(%Match{} = match, outcome, resolved_by, confirmed_by) do
+  defp settle_transaction(match_id, outcome, resolved_by, confirmed_by) do
     Repo.transaction(fn ->
-      m = Repo.get!(Match, match.id)
+      current = lock_match_row!(Repo, match_id)
 
-      if m.state not in ["open", "locked"] do
+      if current.state not in ["open", "locked"] do
         Repo.rollback(:not_resolvable)
       end
 
-      bets = list_bets(m.id)
-      pool_balance = Economy.pool_balance(m.guild_id, Repo)
-
-      %{winners: winners, losers: losers, pool_delta: pool_delta} =
-        compute_payouts(bets, outcome, pool_balance, streak_opts(m))
-
-      {:ok, updated} =
-        m
-        |> Match.state_changeset(%{
-          state: "resolved",
-          outcome: outcome,
-          resolved_by: to_string(resolved_by),
-          confirmed_by: confirmed_by && to_string(confirmed_by)
-        })
-        |> Repo.update()
-
-      Enum.each(winners, fn %{bet: bet, winnings: winnings, total: total} ->
-        case Economy.credit(bet.user_id, total, "bet_payout", to_string(bet.id)) do
-          {:ok, _entry} -> :ok
-          {:error, reason} -> Repo.rollback({:payout_failed, reason})
-        end
-
-        {:ok, _} =
-          bet |> Bet.status_changeset(%{status: "won", payout: winnings}) |> Repo.update()
-      end)
-
-      Enum.each(losers, fn bet ->
-        {:ok, _} = bet |> Bet.status_changeset(%{status: "lost", payout: 0}) |> Repo.update()
-      end)
-
-      apply_pool_delta(m, pool_delta)
-
-      {:resolved, updated}
+      {:resolved, settle_within(Repo, current, outcome, resolved_by, confirmed_by)}
     end)
-    |> case do
-      {:ok, {:resolved, updated}} ->
-        notify(updated.id, updated.guild_id)
-        {:ok, :resolved, updated}
+    |> normalize_resolution_result()
+  end
 
-      {:error, reason} ->
-        {:error, reason}
+  defp normalize_resolution_result({:ok, {status, updated}})
+       when status in [:pending_confirmation, :resolved] do
+    notify(updated.id, updated.guild_id)
+    {:ok, status, updated}
+  end
+
+  defp normalize_resolution_result({:error, reason}), do: {:error, reason}
+
+  # The match row is locked before this function is entered. Bet placement
+  # takes the same lock, so the stake set cannot change while settlement is
+  # calculated and written.
+  defp settle_within(repo, %Match{} = match, outcome, resolved_by, confirmed_by) do
+    bets =
+      Bet
+      |> where([b], b.match_id == ^match.id)
+      |> repo.all()
+
+    pool_balance = Economy.pool_balance(match.guild_id, repo)
+
+    %{winners: winners, losers: losers, pool_delta: pool_delta} =
+      payouts =
+      compute_payouts(
+        bets,
+        outcome,
+        pool_balance,
+        streak_opts(match),
+        payout_config(match)
+      )
+
+    updated =
+      match
+      |> Match.state_changeset(%{
+        state: "resolved",
+        outcome: outcome,
+        resolved_by: to_string(resolved_by),
+        confirmed_by: confirmed_by && to_string(confirmed_by)
+      })
+      |> repo.update!()
+
+    Enum.each(winners, fn %{bet: bet, winnings: winnings, total: total} ->
+      case Economy.credit(bet.user_id, total, "bet_payout", to_string(bet.id)) do
+        {:ok, _entry} -> :ok
+        {:error, reason} -> repo.rollback({:payout_failed, reason})
+      end
+
+      bet
+      |> Bet.status_changeset(%{status: "won", payout: winnings})
+      |> repo.update!()
+    end)
+
+    Enum.each(losers, fn bet ->
+      bet |> Bet.status_changeset(%{status: "lost", payout: 0}) |> repo.update!()
+    end)
+
+    apply_pool_delta(match, pool_delta)
+
+    %Settlement{}
+    |> Settlement.changeset(%{
+      match_id: match.id,
+      outcome: outcome,
+      winning_stakes: payouts.winning_stakes,
+      losing_stakes: payouts.losing_stakes,
+      pool_balance_before: pool_balance,
+      pool_delta: payouts.pool_delta,
+      pool_draw: payouts.pool_draw,
+      minted: payouts.minted,
+      settled_at: DateTime.utc_now() |> DateTime.truncate(:second)
+    })
+    |> repo.insert!()
+
+    updated
+  end
+
+  defp lock_match_row(repo, match_id) do
+    query = where(Match, [m], m.id == ^match_id)
+
+    if repo.__adapter__() == Ecto.Adapters.SQLite3 do
+      # SQLite has no row-level `FOR UPDATE`; claim its transaction-wide write
+      # lock before reading instead. The no-op update is rolled back with the
+      # surrounding transaction and serializes all match state/money changes.
+      Ecto.Adapters.SQL.query!(repo, "UPDATE matches SET state = state WHERE id = ?", [match_id])
+      repo.one(query)
+    else
+      query |> lock("FOR UPDATE") |> repo.one()
+    end
+  end
+
+  defp lock_match_row!(repo, match_id) do
+    case lock_match_row(repo, match_id) do
+      nil -> repo.rollback(:not_found)
+      match -> match
     end
   end
 
@@ -1027,6 +1141,16 @@ defmodule Ddbm.Betting do
     losing_stakes`) instead of being burned.
   """
   def compute_payouts(bets, outcome, pool_balance \\ 0, streak \\ nil) do
+    compute_payouts(bets, outcome, pool_balance, streak, %{
+      house_match_per_person: Config.house_match_per_person(),
+      max_payout_multiple: Config.max_payout_multiple()
+    })
+  end
+
+  @doc false
+  def compute_payouts(bets, outcome, pool_balance, streak, payout_config) do
+    house_match_per_person = payout_config.house_match_per_person
+    max_payout_multiple = payout_config.max_payout_multiple
     {winners, losers} = Enum.split_with(bets, &(&1.side == outcome))
     winning_stakes = winners |> Enum.map(& &1.amount) |> Enum.sum()
     losing_stakes = losers |> Enum.map(& &1.amount) |> Enum.sum()
@@ -1045,8 +1169,8 @@ defmodule Ddbm.Betting do
       winner_payouts =
         Enum.map(winners, fn bet ->
           raw_share = div(bet.amount * losing_stakes, winning_stakes)
-          capped_share = min(raw_share, Config.max_payout_multiple() * bet.amount)
-          house_floor = min(bet.amount, Config.house_match_per_person())
+          capped_share = min(raw_share, max_payout_multiple * bet.amount)
+          house_floor = min(bet.amount, house_match_per_person)
           base = max(capped_share, house_floor)
           bonus = streak_bonus(base, outcome, streak)
           winnings = base + bonus
@@ -1097,6 +1221,13 @@ defmodule Ddbm.Betting do
   defp opposite_side("win"), do: "lose"
   defp opposite_side("lose"), do: "win"
 
+  defp payout_config(%Match{} = match) do
+    %{
+      house_match_per_person: match.house_match_per_person || Config.house_match_per_person(),
+      max_payout_multiple: match.max_payout_multiple || Config.max_payout_multiple()
+    }
+  end
+
   @doc """
   Estimates the selected bet's return if its side wins using the current match
   bets and house pool. The value can change as later bets are placed.
@@ -1109,7 +1240,8 @@ defmodule Ddbm.Betting do
         match.bets,
         bet.side,
         Economy.pool_balance(match.guild_id),
-        streak_opts(match)
+        streak_opts(match),
+        payout_config(match)
       )
 
     case Enum.find(payouts.winners, &(&1.bet.id == bet.id)) do
@@ -1142,7 +1274,8 @@ defmodule Ddbm.Betting do
           hypothetical_bets,
           side,
           Economy.pool_balance(match.guild_id),
-          streak_opts(match)
+          streak_opts(match),
+          payout_config(match)
         )
 
       case Enum.find(payouts.winners, &(&1.bet.user_id == user_id)) do
@@ -1162,16 +1295,7 @@ defmodule Ddbm.Betting do
   `{:error, reason}`.
   """
   def cancel_match(%Match{} = match, actor) do
-    cond do
-      not can_manage?(match, actor) ->
-        {:error, :unauthorized}
-
-      match.state not in ["open", "locked"] ->
-        {:error, :not_cancelable}
-
-      true ->
-        do_cancel(match)
-    end
+    do_cancel(match.id, to_string(actor))
   end
 
   @doc """
@@ -1180,24 +1304,30 @@ defmodule Ddbm.Betting do
   skipping only the actor check. Pools are never touched on cancel.
   """
   def system_cancel_match(%Match{} = match) do
-    if match.state in ["open", "locked"] do
-      do_cancel(match)
-    else
-      {:error, :not_cancelable}
-    end
+    do_cancel(match.id, nil)
   end
 
   # Cancels + refunds in one transaction, re-guarding state. Idempotent by
   # state guard + the ledger unique index (ref = bet id).
-  defp do_cancel(%Match{} = match) do
+  defp do_cancel(match_id, actor) do
     Repo.transaction(fn ->
-      m = Repo.get!(Match, match.id)
+      current = lock_match_row!(Repo, match_id)
 
-      if m.state not in ["open", "locked"] do
-        Repo.rollback(:not_cancelable)
+      cond do
+        not is_nil(actor) and not can_manage?(current, actor) ->
+          Repo.rollback(:unauthorized)
+
+        current.state not in ["open", "locked"] ->
+          Repo.rollback(:not_cancelable)
+
+        true ->
+          :ok
       end
 
-      bets = list_bets(m.id)
+      bets =
+        Bet
+        |> where([b], b.match_id == ^current.id)
+        |> Repo.all()
 
       Enum.each(bets, fn bet ->
         if bet.status == "active" do
@@ -1210,8 +1340,7 @@ defmodule Ddbm.Betting do
         end
       end)
 
-      {:ok, updated} = m |> Match.state_changeset(%{state: "canceled"}) |> Repo.update()
-      updated
+      current |> Match.state_changeset(%{state: "canceled"}) |> Repo.update!()
     end)
     |> tap_ok(fn m -> notify(m.id, m.guild_id) end)
   end

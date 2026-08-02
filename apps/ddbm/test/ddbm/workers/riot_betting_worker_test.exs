@@ -142,7 +142,7 @@ defmodule Ddbm.Workers.RiotBettingWorkerTest do
     assert Betting.list_auto_pending_matches() == []
   end
 
-  test "first game disappearance immediately settles from Match-v5 using stored puuid" do
+  test "two consecutive game disappearances settle from Match-v5 using stored puuid" do
     watched_account!()
     stub(fn conn -> Req.Test.json(conn, live_game()) end)
     RiotBettingWorker.tick(@guild)
@@ -163,13 +163,21 @@ defmodule Ddbm.Workers.RiotBettingWorkerTest do
 
     RiotBettingWorker.tick(@guild)
 
-    assert %{state: "resolved", outcome: "win", riot_tracking_misses: 1} =
+    assert %{state: "open", auto_status: "watching", riot_tracking_misses: 1} =
+             Betting.get_match(opened.id)
+
+    assert Economy.balance("winner") == 400
+
+    due!(opened)
+    RiotBettingWorker.tick(@guild)
+
+    assert %{state: "resolved", outcome: "win", riot_tracking_misses: 2} =
              Betting.get_match(opened.id)
 
     assert Economy.balance("winner") == 600
   end
 
-  test "first disappearance waits on Match-v5 when the result is not published yet" do
+  test "one disappearance stays watching and the second waits for Match-v5" do
     watched_account!()
     stub(fn conn -> Req.Test.json(conn, live_game()) end)
     RiotBettingWorker.tick(@guild)
@@ -181,12 +189,56 @@ defmodule Ddbm.Workers.RiotBettingWorkerTest do
 
     assert %{
              state: "open",
-             auto_status: "awaiting_result",
+             auto_status: "watching",
              riot_tracking_misses: 1,
              next_riot_poll_at: next_poll
            } = Betting.get_match(opened.id)
 
     assert next_poll
+
+    due!(opened)
+    RiotBettingWorker.tick(@guild)
+
+    assert %{state: "open", auto_status: "awaiting_result", riot_tracking_misses: 2} =
+             Betting.get_match(opened.id)
+  end
+
+  test "a successful spectator poll resets the consecutive miss counter" do
+    watched_account!()
+    stub(fn conn -> Req.Test.json(conn, live_game()) end)
+    RiotBettingWorker.tick(@guild)
+    [opened] = Betting.list_auto_pending_matches()
+    due!(opened)
+
+    stub(fn conn -> conn |> Plug.Conn.put_status(404) |> Req.Test.json(%{}) end)
+    RiotBettingWorker.tick(@guild)
+    assert Betting.get_match(opened.id).riot_tracking_misses == 1
+
+    due!(opened)
+    stub(fn conn -> Req.Test.json(conn, live_game()) end)
+    RiotBettingWorker.tick(@guild)
+
+    assert %{auto_status: "watching", riot_tracking_misses: 0} =
+             Betting.get_match(opened.id)
+  end
+
+  test "spectator errors and rate limits do not increment tracking misses" do
+    watched_account!()
+    stub(fn conn -> Req.Test.json(conn, live_game()) end)
+    RiotBettingWorker.tick(@guild)
+    [opened] = Betting.list_auto_pending_matches()
+    due!(opened)
+
+    stub(fn conn -> conn |> Plug.Conn.put_status(404) |> Req.Test.json(%{}) end)
+    RiotBettingWorker.tick(@guild)
+    assert Betting.get_match(opened.id).riot_tracking_misses == 1
+
+    for status <- [503, 429] do
+      due!(opened)
+      stub(fn conn -> conn |> Plug.Conn.put_status(status) |> Req.Test.json(%{}) end)
+      RiotBettingWorker.tick(@guild)
+      assert Betting.get_match(opened.id).riot_tracking_misses == 1
+    end
   end
 
   test "remakes cancel and refund" do

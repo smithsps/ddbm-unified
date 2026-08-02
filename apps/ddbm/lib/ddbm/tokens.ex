@@ -239,15 +239,11 @@ defmodule Ddbm.Tokens do
   end
 
   @doc """
-  Returns the beginning of today at 3 AM PST (10 AM UTC, or 11 AM UTC during DST).
-  If current time is before 3 AM PST, returns yesterday's 3 AM PST.
-
-  Note: This matches the original bot's behavior where the "day" resets at 3 AM PST.
+  Returns the beginning of the current economy day. Economy days start at
+  09:00 UTC (1 AM PST / 2 AM PDT) and are deliberately independent of DST.
   """
   def beginning_of_day(now \\ DateTime.utc_now()) do
-    # 3 AM PST = 11 AM UTC (or 10 AM UTC during PDT)
-    # Using 11 AM UTC as the cutoff (PST, not PDT)
-    reset_hour = 11
+    reset_hour = 9
 
     today_reset =
       now
@@ -256,7 +252,6 @@ defmodule Ddbm.Tokens do
       |> DateTime.add(reset_hour * 3600, :second)
 
     if DateTime.compare(now, today_reset) == :lt do
-      # Before today's reset, use yesterday's reset
       DateTime.add(today_reset, -24 * 3600, :second)
     else
       today_reset
@@ -264,7 +259,7 @@ defmodule Ddbm.Tokens do
   end
 
   @doc """
-  Returns the beginning of the current week (Monday) at 3 AM PST.
+  Returns the beginning of the current economy week (Monday at 09:00 UTC).
   """
   def beginning_of_week(now \\ DateTime.utc_now()) do
     # Get the current day of week (1 = Monday, 7 = Sunday)
@@ -278,7 +273,7 @@ defmodule Ddbm.Tokens do
       now
       |> DateTime.to_date()
       |> Date.add(-days_since_monday)
-      |> DateTime.new!(~T[11:00:00], "Etc/UTC")
+      |> DateTime.new!(~T[09:00:00], "Etc/UTC")
 
     # If we're before this week's Monday reset, go back another week
     if DateTime.compare(now, monday_reset) == :lt do

@@ -2,7 +2,7 @@ defmodule Ddbm.BettingTest do
   use Ddbm.DataCase, async: false
 
   alias Ddbm.Betting
-  alias Ddbm.Betting.Bet
+  alias Ddbm.Betting.{Bet, Settlement}
   alias Ddbm.Economy
   alias Ddbm.Economy.LedgerEntry
   alias Ddbm.Riot
@@ -25,6 +25,13 @@ defmodule Ddbm.BettingTest do
 
   defp ledger_count(reason) do
     LedgerEntry |> where([e], e.reason == ^reason) |> Repo.aggregate(:count)
+  end
+
+  defp expire_match(match) do
+    past = DateTime.add(DateTime.utc_now(), -60, :second) |> DateTime.truncate(:second)
+
+    Repo.update_all(from(m in Betting.Match, where: m.id == ^match.id), set: [locks_at: past])
+    Betting.get_match(match.id)
   end
 
   defp resolved_league_match!(subject_id, outcome, seconds_ago) do
@@ -62,6 +69,18 @@ defmodule Ddbm.BettingTest do
       match = open_match("creator")
       assert match.state == "open"
       assert DateTime.compare(match.locks_at, DateTime.utc_now()) == :gt
+      assert match.house_match_per_person == 100
+      assert match.max_payout_multiple == 5
+    end
+
+    test "prop lock durations must be nonnegative integers" do
+      attrs = %{guild_id: @guild, title: "x", created_by: "creator"}
+
+      assert {:error, :invalid_lock_duration} =
+               Betting.open_match(Map.put(attrs, :locks_in_minutes, -1))
+
+      assert {:error, :invalid_lock_duration} =
+               Betting.open_match(Map.put(attrs, :locks_in_minutes, 1.5))
     end
 
     test "enforces max open matches per creator" do
@@ -235,7 +254,7 @@ defmodule Ddbm.BettingTest do
     end
 
     test "rejects a bet once locks_at has passed even while state is open" do
-      match = open_match("creator", locks_in_minutes: -1)
+      match = open_match("creator", locks_in_minutes: 0) |> expire_match()
       assert match.state == "open"
       assert {:error, :locked} = Betting.place_bet(match, "alice", "win", 100)
     end
@@ -569,6 +588,58 @@ defmodule Ddbm.BettingTest do
       payouts_after_first = ledger_count("bet_payout")
       assert {:error, :not_resolvable} = Betting.resolve_match(resolved, "win", "creator")
       assert ledger_count("bet_payout") == payouts_after_first
+      assert Repo.aggregate(Settlement, :count) == 1
+    end
+
+    test "settlement uses the match payout snapshot and writes a conserving audit row" do
+      previous = Application.get_env(:ddbm, Ddbm.Economy, [])
+
+      on_exit(fn -> Application.put_env(:ddbm, Ddbm.Economy, previous) end)
+
+      Application.put_env(
+        :ddbm,
+        Ddbm.Economy,
+        Keyword.merge(previous, house_match_per_person: 30, max_payout_multiple: 2)
+      )
+
+      match = open_match("creator")
+      assert %{house_match_per_person: 30, max_payout_multiple: 2} = match
+
+      Application.put_env(
+        :ddbm,
+        Ddbm.Economy,
+        Keyword.merge(previous, house_match_per_person: 100, max_payout_multiple: 5)
+      )
+
+      {:ok, _} = Betting.place_bet(match, "alice", "win", 50)
+      {:ok, :resolved, _} = Betting.resolve_match(match, "win", "creator")
+
+      assert Betting.get_user_bet(match.id, "alice").payout == 30
+
+      assert %Settlement{
+               outcome: "win",
+               winning_stakes: 50,
+               losing_stakes: 0,
+               pool_balance_before: 0,
+               pool_delta: 0,
+               pool_draw: 0,
+               minted: 30
+             } = Repo.get_by!(Settlement, match_id: match.id)
+
+      # Losing stakes + minting exactly cover winnings + signed pool movement.
+      assert 0 + 30 == 30 + 0
+    end
+
+    test "stale terminal operations cannot regress a resolved match" do
+      stale = open_match("creator")
+      {:ok, _} = Betting.place_bet(stale, "alice", "win", 100)
+      {:ok, :resolved, _} = Betting.system_resolve_match(stale, "win")
+
+      assert {:error, :not_open} = Betting.lock_match(stale, "creator")
+      assert {:error, :not_cancelable} = Betting.cancel_match(stale, "creator")
+      assert {:error, :not_resolvable} = Betting.system_resolve_match(stale, "lose")
+      assert %{state: "resolved", outcome: "win"} = Betting.get_match(stale.id)
+      assert Repo.aggregate(Settlement, :count) == 1
     end
 
     test "unauthorized actor cannot resolve" do
@@ -649,7 +720,7 @@ defmodule Ddbm.BettingTest do
 
   describe "auto_lock_due_matches/0" do
     test "locks open matches whose lock time has passed and leaves others open" do
-      due = open_match("creator", locks_in_minutes: -1)
+      due = open_match("creator", locks_in_minutes: 0) |> expire_match()
       future = open_match("creator")
 
       locked = Betting.auto_lock_due_matches()

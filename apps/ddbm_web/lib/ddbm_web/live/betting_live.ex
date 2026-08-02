@@ -2,6 +2,7 @@ defmodule DdbmWeb.BettingLive do
   use DdbmWeb, :live_view
 
   alias Ddbm.{Betting, Economy, Discord}
+  alias Ddbm.Betting.Records
   alias Ddbm.Riot.Champions
 
   @impl true
@@ -86,6 +87,26 @@ defmodule DdbmWeb.BettingLive do
             <div class="text-3xl font-bold text-base-content">{@pool_balance}</div>
             <div class="text-sm text-base-content/60">Overflow pool</div>
           </div>
+        </div>
+
+        <%!-- Authoritative Riot betting records --%>
+        <div class="mb-8" id="betting-records">
+          <h2 class="text-xl font-bold text-base-content mb-4">Betting records</h2>
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <div
+              :for={record <- @record_holders}
+              id={"betting-record-#{record.record}"}
+              class="p-5 rounded-xl bg-base-100 shadow-sm"
+            >
+              <div class="text-2xl mb-1">{record.icon}</div>
+              <div class="font-bold text-base-content">{record.label}</div>
+              <div class="text-primary font-semibold">{record.holder_name}</div>
+              <div class="text-xs text-base-content/60 mt-1">{record.metric}</div>
+            </div>
+          </div>
+          <p :if={@record_holders == []} class="text-sm text-base-content/60">
+            Records appear after enough authoritative Riot bets have settled.
+          </p>
         </div>
 
         <%!-- Place a bet --%>
@@ -246,6 +267,7 @@ defmodule DdbmWeb.BettingLive do
     active = Betting.list_active_matches(guild_id)
     history = Betting.list_matches(guild_id, ["resolved", "canceled"])
     user_bets = Betting.user_bets_by_match(user_id, Enum.map(active, & &1.id))
+    record_holders = Records.list_holders(guild_id)
 
     open_matches =
       active
@@ -264,6 +286,7 @@ defmodule DdbmWeb.BettingLive do
     socket
     |> assign(:balance, Economy.balance(user_id))
     |> assign(:pool_balance, Economy.pool_balance(guild_id))
+    |> assign(:record_holders, Enum.map(record_holders, &decorate_record(&1, guild_id)))
     |> assign(:open_matches, open_matches)
     |> assign(selected_labels(open_matches, default_match_id))
     |> assign(
@@ -363,6 +386,30 @@ defmodule DdbmWeb.BettingLive do
 
   defp display_name(discord_id, guild_id) do
     Discord.get_display_name(discord_id, guild_id) || "User #{discord_id}"
+  end
+
+  defp decorate_record(holder, guild_id) do
+    {icon, label, metric} =
+      case holder.record do
+        "oracle" ->
+          wins = holder.details["recent_wins"] || 0
+          picks = holder.details["recent_picks"] || 0
+          {"🔮", "Betting Oracle", "#{wins}/#{picks} correct in latest picks"}
+
+        "hot_hand" ->
+          {"🔥", "Betting Hot Hand", "#{holder.metric}-pick active win streak"}
+
+        "high_roller" ->
+          {"💰", "Betting High Roller", "+#{holder.metric} coins net profit"}
+      end
+
+    %{
+      record: holder.record,
+      icon: icon,
+      label: label,
+      holder_name: display_name(holder.user_id, guild_id),
+      metric: metric
+    }
   end
 
   defp streak_info(%{streak_outcome: o, streak_count: c, streak_multiplier_bps: bps} = match)

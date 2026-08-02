@@ -16,6 +16,7 @@ defmodule DdbmDiscord.Commands.Bet do
       "prop" -> open(interaction, "prop")
       "place" -> place(interaction)
       "mine" -> mine(interaction)
+      "faq" -> faq(interaction)
       "lock" -> manage(interaction, :lock)
       "resolve" -> resolve(interaction)
       "cancel" -> manage(interaction, :cancel)
@@ -200,6 +201,25 @@ defmodule DdbmDiscord.Commands.Bet do
     Helper.reply_ephemeral(interaction, message)
   end
 
+  defp faq(interaction) do
+    house = Config.house_match_per_person()
+    multiple = Config.max_payout_multiple()
+
+    Helper.reply_ephemeral(
+      interaction,
+      """
+      🎲 **Betting FAQ**
+      • Pick one side per market. You can top up that side until betting locks.
+      • Your stake is held while the market is active. Winners receive their stake back plus profit; canceled markets are refunded.
+      • The house can match up to **#{house}** coins per bettor. Profit from the other side is capped at **#{multiple}×** your stake.
+      • **Call** balances an uneven market on its trailing side. **Raise** adds 150% of the Call amount, rounded up.
+      • The **🔔** toggles new-market alerts for you until the next **09:00 UTC** reset.
+      • League markets are settled automatically from Riot. Manually resolved markets may require confirmation when the resolver has a stake.
+      • Use `/bet mine` for active bets, `/balance` for available coins, and `/daily` after the daily reset.
+      """
+    )
+  end
+
   defp resolve(interaction) do
     actor = to_string(interaction.member.user_id)
     guild_id = to_string(interaction.guild_id)
@@ -271,7 +291,7 @@ defmodule DdbmDiscord.Commands.Bet do
         end
 
       id when is_integer(id) ->
-        Betting.get_match(id)
+        Betting.get_match(id, guild_id)
 
       _ ->
         nil

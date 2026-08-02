@@ -14,6 +14,7 @@ defmodule DdbmDiscord.Application do
           DdbmDiscord.Consumer,
           DdbmDiscord.CommandSyncer,
           DdbmDiscord.MatchBoard,
+          DdbmDiscord.RecordRoleReconciler,
           DdbmDiscord.RoleMenuBoard
         ]
       else

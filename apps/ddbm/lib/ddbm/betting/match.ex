@@ -30,6 +30,9 @@ defmodule Ddbm.Betting.Match do
     field :confirmed_by, :string
     field :discord_message_id, :string
     field :discord_thread_id, :string
+    field :discord_result_message_id, :string
+    field :house_match_per_person, :integer
+    field :max_payout_multiple, :integer
 
     # Riot auto-betting fields (nil/false for manual matches).
     field :auto, :boolean, default: false
@@ -54,6 +57,7 @@ defmodule Ddbm.Betting.Match do
 
     has_many :bets, Ddbm.Betting.Bet
     has_many :subjects, Ddbm.Betting.MatchSubject
+    has_one :settlement, Ddbm.Betting.Settlement
 
     timestamps(type: :utc_datetime)
   end
@@ -88,14 +92,26 @@ defmodule Ddbm.Betting.Match do
       :option_lose_label,
       :streak_outcome,
       :streak_count,
-      :streak_multiplier_bps
+      :streak_multiplier_bps,
+      :house_match_per_person,
+      :max_payout_multiple
     ])
-    |> validate_required([:guild_id, :title, :created_by, :state, :locks_at])
+    |> validate_required([
+      :guild_id,
+      :title,
+      :created_by,
+      :state,
+      :locks_at,
+      :house_match_per_person,
+      :max_payout_multiple
+    ])
     |> validate_inclusion(:state, @states)
     |> validate_inclusion(:auto_status, @auto_statuses)
     |> validate_inclusion(:type, @types)
     |> validate_length(:option_win_label, min: 1, max: 20)
     |> validate_length(:option_lose_label, min: 1, max: 20)
+    |> validate_number(:house_match_per_person, greater_than_or_equal_to: 0)
+    |> validate_number(:max_payout_multiple, greater_than_or_equal_to: 0)
     |> unique_constraint(:riot_game_id, name: :matches_riot_game_id_index)
   end
 
@@ -150,6 +166,6 @@ defmodule Ddbm.Betting.Match do
 
   @doc false
   def discord_changeset(match, attrs) do
-    cast(match, attrs, [:discord_message_id, :discord_thread_id])
+    cast(match, attrs, [:discord_message_id, :discord_thread_id, :discord_result_message_id])
   end
 end

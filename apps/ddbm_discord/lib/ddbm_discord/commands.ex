@@ -109,6 +109,11 @@ defmodule DdbmDiscord.Commands do
         },
         %{
           type: 1,
+          name: "faq",
+          description: "Explain betting rules, payouts, shortcuts, and alerts."
+        },
+        %{
+          type: 1,
           name: "lock",
           description: "Lock betting on your match (creator/admin).",
           options: [match_option()]

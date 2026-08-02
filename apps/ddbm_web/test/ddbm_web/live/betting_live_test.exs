@@ -4,6 +4,7 @@ defmodule DdbmWeb.BettingLiveTest do
   import Phoenix.LiveViewTest
 
   alias Ddbm.{Accounts, Betting, Economy}
+  alias Ddbm.Betting.RecordHolder
 
   @guild "test-guild-1"
 
@@ -97,5 +98,22 @@ defmodule DdbmWeb.BettingLiveTest do
     {:ok, _view, html} = live(conn, ~p"/betting")
     assert html =~ "champ (Champion 64)"
     assert html =~ "Subject: bare ·"
+  end
+
+  test "shows persisted authoritative record holders and metrics", %{conn: conn} do
+    %RecordHolder{}
+    |> RecordHolder.changeset(%{
+      guild_id: @guild,
+      record: "oracle",
+      user_id: "record-user",
+      metric: 8_000,
+      details: %{"recent_wins" => 8, "recent_picks" => 10}
+    })
+    |> Ddbm.Repo.insert!()
+
+    {:ok, view, _html} = live(conn, ~p"/betting")
+    assert has_element?(view, "#betting-record-oracle", "Betting Oracle")
+    assert has_element?(view, "#betting-record-oracle", "record-user")
+    assert has_element?(view, "#betting-record-oracle", "8/10 correct in latest picks")
   end
 end
