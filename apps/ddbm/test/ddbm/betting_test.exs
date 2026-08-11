@@ -202,6 +202,44 @@ defmodule Ddbm.BettingTest do
     end
   end
 
+  describe "implied_multiplier_bps/2" do
+    test "returns nil while either side has no stakes" do
+      match = %Betting.Match{bets: [%Bet{side: "win", amount: 100}]}
+
+      assert Betting.implied_multiplier_bps(match, "win") == nil
+      assert Betting.implied_multiplier_bps(match, "lose") == nil
+    end
+
+    test "shows the total-return multiplier from the opposing pool" do
+      match = %Betting.Match{
+        bets: [%Bet{side: "win", amount: 100}, %Bet{side: "lose", amount: 200}]
+      }
+
+      assert Betting.implied_multiplier_bps(match, "win") == 3000
+      assert Betting.implied_multiplier_bps(match, "lose") == 1500
+    end
+
+    test "applies the streak boost to the opposite streak outcome" do
+      match = %Betting.Match{
+        bets: [%Bet{side: "win", amount: 100}, %Bet{side: "lose", amount: 100}],
+        streak_outcome: "lose",
+        streak_multiplier_bps: 1500
+      }
+
+      assert Betting.implied_multiplier_bps(match, "win") == 2500
+      assert Betting.implied_multiplier_bps(match, "lose") == 2000
+    end
+
+    test "caps the winnings portion at the match payout multiple" do
+      match = %Betting.Match{
+        bets: [%Bet{side: "win", amount: 100}, %Bet{side: "lose", amount: 500}],
+        max_payout_multiple: 2
+      }
+
+      assert Betting.implied_multiplier_bps(match, "win") == 3000
+    end
+  end
+
   describe "tracked Riot correlation" do
     setup do
       riot_link!("subject", "Subject", "puuid-subject")
@@ -681,9 +719,15 @@ defmodule Ddbm.BettingTest do
 
   describe "admin_resolve_match/3" do
     setup do
-      previous = Application.get_env(:ddbm_web, :admin_discord_ids)
+      previous = Application.fetch_env(:ddbm_web, :admin_discord_ids)
       Application.put_env(:ddbm_web, :admin_discord_ids, "admin")
-      on_exit(fn -> Application.put_env(:ddbm_web, :admin_discord_ids, previous) end)
+
+      on_exit(fn ->
+        case previous do
+          {:ok, value} -> Application.put_env(:ddbm_web, :admin_discord_ids, value)
+          :error -> Application.delete_env(:ddbm_web, :admin_discord_ids)
+        end
+      end)
     end
 
     test "a staked admin resolves immediately and is recorded as both actors" do

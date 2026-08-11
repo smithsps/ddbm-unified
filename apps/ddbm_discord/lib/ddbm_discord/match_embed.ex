@@ -41,11 +41,7 @@ defmodule DdbmDiscord.MatchEmbed do
       title: title_for(match),
       description: description_for(match),
       color: color_for(match),
-      fields: [
-        %{name: "Status", value: status_line(match), inline: false},
-        side_field("win", win_bets, match),
-        side_field("lose", lose_bets, match)
-      ],
+      fields: fields_for(match, win_bets, lose_bets),
       footer: %{text: footer_text(match)}
     }
 
@@ -61,12 +57,12 @@ defmodule DdbmDiscord.MatchEmbed do
       bet_row =
         ActionRow.action_row([
           Button.interaction_button(
-            "✅ Bet #{Betting.side_label(match, "win")}",
+            bet_button_label(match, "win"),
             "bet:#{match.id}:win",
             style: ButtonStyle.success()
           ),
           Button.interaction_button(
-            "❌ Bet #{Betting.side_label(match, "lose")}",
+            bet_button_label(match, "lose"),
             "bet:#{match.id}:lose",
             style: ButtonStyle.danger()
           )
@@ -80,12 +76,12 @@ defmodule DdbmDiscord.MatchEmbed do
 
             [
               Button.interaction_button(
-                "Call #{call_amount} #{side_label}",
+                "Even it — #{call_amount} on #{side_label}",
                 "counter:#{match.id}:call",
                 style: side_button_style(side)
               ),
               Button.interaction_button(
-                "Raise #{raise_amount} #{side_label}",
+                "Raise #{raise_amount}",
                 "counter:#{match.id}:raise",
                 style: ButtonStyle.primary()
               )
@@ -201,15 +197,15 @@ defmodule DdbmDiscord.MatchEmbed do
 
   ## Internal
 
-  defp title_for(%Match{title: title}), do: "🎲 #{title}"
+  defp title_for(%Match{type: "league", title: title}) do
+    "#{ChampionEmojis.league_logo() || "🎲"} #{String.replace_suffix(title, " (League)", "")}"
+  end
+
+  defp title_for(%Match{title: title}), do: "🎲 #{title} (Custom)"
 
   defp description_for(%Match{} = match) do
     source_line =
-      if match.auto do
-        ""
-      else
-        "✍️ **Opened by:** #{display_name(match.created_by, match.guild_id)}\n"
-      end
+      if match.auto, do: "", else: "✍️ **Opened by:** #{display_name(match.created_by, match.guild_id)}"
 
     subject_lines = subject_lines(match)
 
@@ -219,10 +215,10 @@ defmodule DdbmDiscord.MatchEmbed do
           ""
 
         [subject] ->
-          "👤 **Playing:** #{subject}\n"
+          "**Playing:** #{subject}"
 
         subjects ->
-          "👥 **Playing:** #{Enum.join(subjects, " & ")}\n"
+          "**Playing:** #{Enum.join(subjects, " & ")}"
       end
 
     instruction =
@@ -230,14 +226,17 @@ defmodule DdbmDiscord.MatchEmbed do
         do: "",
         else: "Choose a side below; your stake is held until settlement."
 
-    "#{source_line}#{subject_line}#{team_lines(match)}#{game_time_line(match)}#{streak_line(match)}#{instruction}"
+    [source_line, subject_line, team_lines(match), game_time_line(match), streak_line(match), instruction,
+     status_line(match)]
+    |> Enum.reject(&(&1 == ""))
+    |> Enum.join("\n")
   end
 
   defp streak_line(%Match{streak_outcome: o, streak_count: c, streak_multiplier_bps: bps} = match)
        when o in ["win", "lose"] and bps > 1000 do
     subject = display_name(match.subject_discord_id, match.guild_id)
 
-    "🔥 **#{subject} is on a #{c}-game #{streak_word(o)} streak** — betting #{Betting.side_label(match, opposite_side(o))} pays **#{multiplier_label(bps)}×**\n"
+    "🔥 **#{subject} is on a #{c}-game #{streak_word(o)} streak** — betting #{Betting.side_label(match, opposite_side(o))} pays **#{multiplier_label(bps)}×**"
   end
 
   defp streak_line(%Match{}), do: ""
@@ -267,7 +266,7 @@ defmodule DdbmDiscord.MatchEmbed do
     {allies, enemies} =
       Enum.split_with(participants, &(participant_value(&1, :team_id) == ally_team))
 
-    "🤝 **Allies**\n#{champion_entries(allies)}\n⚔️ **Enemies**\n#{champion_entries(enemies)}\n"
+    "#{champion_entries(allies)}  vs  ⚔️ #{champion_entries(enemies)}"
   end
 
   defp team_lines(%Match{}), do: ""
@@ -320,12 +319,12 @@ defmodule DdbmDiscord.MatchEmbed do
   defp game_time_line(%Match{auto: true, game_started_at: started, game_ended_at: ended})
        when not is_nil(started) and not is_nil(ended) do
     seconds = max(DateTime.diff(ended, started, :second), 0)
-    "⏱️ Game length: #{div(seconds, 60)}m\n"
+    "⏱️ Game length: #{div(seconds, 60)}m"
   end
 
   defp game_time_line(%Match{auto: true, game_started_at: started, game_ended_at: nil})
        when not is_nil(started) do
-    "⏱️ In game since <t:#{unix(started)}:R>\n"
+    "⏱️ In game since <t:#{unix(started)}:R>"
   end
 
   defp game_time_line(%Match{}), do: ""
@@ -336,10 +335,10 @@ defmodule DdbmDiscord.MatchEmbed do
         "🔒 **BETTING CLOSED** • The deadline has passed."
 
       match.auto_status == "searching" ->
-        "🟢 **BETTING OPEN** • Closes <t:#{unix(match.locks_at)}:R> • <t:#{unix(match.locks_at)}:t>"
+        "🟢 Betting open — closes <t:#{unix(match.locks_at)}:R> · <t:#{unix(match.locks_at)}:t>"
 
       true ->
-        "🟢 **BETTING OPEN** • Closes <t:#{unix(match.locks_at)}:R> • <t:#{unix(match.locks_at)}:t>"
+        "🟢 Betting open — closes <t:#{unix(match.locks_at)}:R> · <t:#{unix(match.locks_at)}:t>"
     end
   end
 
@@ -362,10 +361,17 @@ defmodule DdbmDiscord.MatchEmbed do
     end
   end
 
-  defp status_line(%Match{state: "resolved", outcome: outcome} = match),
-    do: "🏁 **RESOLVED • #{Betting.side_label(match, outcome)}**"
+  defp status_line(%Match{state: "resolved", outcome: outcome} = match) do
+    losing_stakes =
+      (match.bets || [])
+      |> Enum.reject(&(&1.side == outcome))
+      |> Enum.sum_by(& &1.amount)
 
-  defp status_line(%Match{state: "canceled"}), do: "🚫 **CANCELED** • all bets refunded"
+    base = "🏁 #{Betting.side_label(match, outcome)} takes it"
+    if losing_stakes == 0, do: base, else: "#{base} — #{losing_stakes} 🪙 pool"
+  end
+
+  defp status_line(%Match{state: "canceled"}), do: "🚫 Canceled — all bets refunded"
 
   defp color_for(%Match{state: "open"} = match) do
     if Betting.locked?(match), do: @yellow, else: @green
@@ -375,10 +381,18 @@ defmodule DdbmDiscord.MatchEmbed do
   defp color_for(%Match{state: "resolved"}), do: @blurple
   defp color_for(%Match{state: "canceled"}), do: @red
 
+  defp fields_for(%Match{state: "resolved"} = match, _win_bets, _lose_bets),
+    do: [%{name: "Payouts", value: payout_lines(match), inline: false}]
+
+  defp fields_for(%Match{state: "canceled"} = match, _win_bets, _lose_bets),
+    do: [%{name: "Refunds", value: refund_lines(match), inline: false}]
+
+  defp fields_for(match, win_bets, lose_bets),
+    do: [side_field("win", win_bets, match), side_field("lose", lose_bets, match)]
+
   defp side_field(side, bets, match) do
     total = bets |> Enum.map(& &1.amount) |> Enum.sum()
     count = length(bets)
-    label = side_label(side, match)
 
     value =
       cond do
@@ -387,7 +401,17 @@ defmodule DdbmDiscord.MatchEmbed do
         true -> bettor_lines(bets, count, match)
       end
 
-    %{name: "#{label} • #{total} 🪙 • #{bet_count(count)}", value: value, inline: true}
+    payout_label =
+      if not betting_open?(match) do
+        case Betting.implied_multiplier_bps(match, side) do
+          nil -> ""
+          bps -> " · pays #{multiplier_label(bps)}×"
+        end
+      else
+        ""
+      end
+
+    %{name: "#{Betting.side_label(match, side)} · #{total} 🪙#{payout_label}", value: value, inline: true}
   end
 
   defp betting_open?(%Match{state: "open"} = match), do: not Betting.locked?(match)
@@ -398,32 +422,66 @@ defmodule DdbmDiscord.MatchEmbed do
     |> Enum.sort_by(& &1.amount, :desc)
     |> Enum.take(@max_visible_bettors)
     |> Enum.map(fn bet ->
-      "• #{display_name(bet.user_id, match.guild_id)} — #{bet_amount(bet)}"
+      "#{display_name(bet.user_id, match.guild_id)} · #{bet.amount}"
     end)
     |> append_hidden_count(count)
     |> Enum.join("\n")
   end
-
-  defp side_label(side, %{state: "resolved", outcome: side} = match),
-    do: "🏆 #{Betting.side_label(match, side)} • WINNER"
-
-  defp side_label("win", match), do: "✅ #{Betting.side_label(match, "win")}"
-  defp side_label("lose", match), do: "❌ #{Betting.side_label(match, "lose")}"
 
   defp append_hidden_count(lines, count) when count > @max_visible_bettors,
     do: lines ++ ["_…and #{count - @max_visible_bettors} more_"]
 
   defp append_hidden_count(lines, _count), do: lines
 
-  defp bet_amount(%{status: "won", amount: amount, payout: payout}),
-    do: "**#{amount} → #{amount + (payout || 0)}** 🪙"
+  defp payout_lines(%Match{bets: bets}) when bets in [nil, []], do: "_No bets_"
 
-  defp bet_amount(%{status: "lost", amount: amount}), do: "**#{amount} → 0** 🪙"
-  defp bet_amount(%{status: "refunded", amount: amount}), do: "**#{amount} → #{amount}** 🪙"
-  defp bet_amount(%{amount: amount}), do: "**#{amount}**"
+  defp payout_lines(%Match{bets: bets} = match) do
+    {won, other} = Enum.split_with(bets, &(&1.status == "won"))
 
-  defp bet_count(1), do: "1 bet"
-  defp bet_count(count), do: "#{count} bets"
+    lines =
+      won
+      |> Enum.sort_by(&(&1.payout || 0), :desc)
+      |> Enum.map(fn bet -> "📈 #{display_name(bet.user_id, match.guild_id)} +#{bet.payout || 0}" end)
+      |> Kernel.++(
+        other
+        |> Enum.sort_by(& &1.amount, :desc)
+        |> Enum.map(&payout_line(&1, match))
+      )
+      |> Enum.take(@max_visible_bettors)
+
+    lines
+    |> append_hidden_count(length(bets))
+    |> Enum.join("\n")
+  end
+
+  defp payout_line(%{status: "lost", amount: amount, user_id: user_id}, match),
+    do: "📉 #{display_name(user_id, match.guild_id)} −#{amount}"
+
+  defp payout_line(%{status: "refunded", amount: amount, user_id: user_id}, match),
+    do: "↩️ #{display_name(user_id, match.guild_id)} #{amount} refunded"
+
+  defp payout_line(%{amount: amount, user_id: user_id}, match),
+    do: "↩️ #{display_name(user_id, match.guild_id)} #{amount} refunded"
+
+  defp refund_lines(%Match{bets: bets}) when bets in [nil, []], do: "_No bets_"
+
+  defp refund_lines(%Match{bets: bets} = match) do
+    bets
+    |> Enum.sort_by(& &1.amount, :desc)
+    |> Enum.take(@max_visible_bettors)
+    |> Enum.map(fn bet -> "↩️ #{display_name(bet.user_id, match.guild_id)} #{bet.amount}" end)
+    |> append_hidden_count(length(bets))
+    |> Enum.join("\n")
+  end
+
+  defp bet_button_label(match, side) do
+    label = "Bet #{Betting.side_label(match, side)}"
+
+    case Betting.implied_multiplier_bps(match, side) do
+      nil -> label
+      bps -> "#{label} · #{multiplier_label(bps)}×"
+    end
+  end
 
   defp footer_text(%Match{} = match) do
     "Market ##{match.id}"

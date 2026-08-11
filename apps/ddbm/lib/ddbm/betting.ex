@@ -233,6 +233,37 @@ defmodule Ddbm.Betting do
     end
   end
 
+  @doc """
+  Approximate total-return multiplier for a new bet on `side`, in basis points
+  (1000 = 1.0×), for display. Returns nil when either side has no stakes yet.
+  Approximation: ignores per-bettor caps/house floors; applies the streak bonus
+  and the market's max_payout_multiple cap to the winnings portion.
+  """
+  def implied_multiplier_bps(%Match{} = match, side) when side in ["win", "lose"] do
+    totals =
+      Enum.reduce(match.bets || [], %{"win" => 0, "lose" => 0}, fn bet, totals ->
+        Map.update!(totals, bet.side, &(&1 + bet.amount))
+      end)
+
+    side_total = Map.fetch!(totals, side)
+    opposite_total = Map.fetch!(totals, opposite_side(side))
+
+    if side_total == 0 or opposite_total == 0 do
+      nil
+    else
+      winnings_bps = div(opposite_total * 1000, side_total)
+
+      winnings_bps =
+        case streak_opts(match) do
+          {bonus_side, bps} when bonus_side == side -> div(winnings_bps * bps, 1000)
+          _ -> winnings_bps
+        end
+
+      max_winnings_bps = (match.max_payout_multiple || Config.max_payout_multiple()) * 1000
+      1000 + min(winnings_bps, max_winnings_bps)
+    end
+  end
+
   ## Open
 
   @doc """

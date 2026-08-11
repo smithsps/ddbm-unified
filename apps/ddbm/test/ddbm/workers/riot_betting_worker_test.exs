@@ -128,7 +128,7 @@ defmodule Ddbm.Workers.RiotBettingWorkerTest do
     RiotBettingWorker.tick(@guild)
 
     [match] = Betting.list_auto_pending_matches()
-    assert match.title == "Will One & Two win? (League)"
+    assert match.title == "Will One & Two win?"
     assert Enum.map(match.subjects, & &1.discord_user_id) |> Enum.sort() == ["one", "two"]
     assert {:error, :subject_must_bet_win} = Betting.place_bet(match, "two", "lose", 50)
   end

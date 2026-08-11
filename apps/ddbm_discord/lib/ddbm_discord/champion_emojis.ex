@@ -21,6 +21,20 @@ defmodule DdbmDiscord.ChampionEmojis do
     _, _ -> nil
   end
 
+  @spec league_logo() :: String.t() | nil
+  def league_logo do
+    config = Application.get_env(:ddbm_discord, __MODULE__, [])
+    app_id = Application.get_env(:ddbm_discord, :app_id)
+
+    if Keyword.get(config, :enabled, true) and is_integer(app_id) do
+      league_logo_enabled(app_id)
+    end
+  rescue
+    _ -> nil
+  catch
+    _, _ -> nil
+  end
+
   defp mention_enabled(champion_id, app_id) do
     with slug when is_binary(slug) <- Champions.slug(champion_id),
          name when name != "" <- sanitize(slug),
@@ -28,6 +42,24 @@ defmodule DdbmDiscord.ChampionEmojis do
       "<:#{name}:#{id}>"
     else
       _ -> nil
+    end
+  end
+
+  defp league_logo_enabled(app_id) do
+    name = "leaguelogo"
+    now = System.system_time(:second)
+    cache = cache(app_id, now)
+
+    case Map.get(cache.emojis, name) do
+      nil ->
+        with {:ok, id} <- maybe_create_league_logo(cache, name, app_id, now) do
+          "<:#{name}:#{id}>"
+        else
+          _ -> nil
+        end
+
+      id ->
+        "<:#{name}:#{id}>"
     end
   end
 
@@ -111,6 +143,39 @@ defmodule DdbmDiscord.ChampionEmojis do
     _ -> store_champion_failure(cache, champion_id, now)
   catch
     _, _ -> store_champion_failure(cache, champion_id, now)
+  end
+
+  defp maybe_create_league_logo(cache, name, app_id, now) do
+    retry_at = Map.get(cache.champion_retry_at, :league_logo, 0)
+
+    if now >= retry_at do
+      create_league_logo(cache, name, app_id, now)
+    else
+      :error
+    end
+  end
+
+  defp create_league_logo(cache, name, app_id, now) do
+    image_path = Application.app_dir(:ddbm_discord, "priv/emoji/league_logo.png")
+
+    with {:ok, image} <- File.read(image_path),
+         {:ok, body} <-
+           Api.request(:post, route(app_id), %{
+             "name" => name,
+             "image" => "data:image/png;base64,#{Base.encode64(image)}"
+           }),
+         {:ok, emoji} <- decode(body),
+         id when not is_nil(id) <- Map.get(emoji, "id") do
+      updated = put_in(cache, [:emojis, name], id)
+      :persistent_term.put(@cache_key, updated)
+      {:ok, id}
+    else
+      _ -> store_champion_failure(cache, :league_logo, now)
+    end
+  rescue
+    _ -> store_champion_failure(cache, :league_logo, now)
+  catch
+    _, _ -> store_champion_failure(cache, :league_logo, now)
   end
 
   defp store_failure(cache, now) do

@@ -69,14 +69,15 @@ defmodule DdbmDiscord.MatchBoardTest do
     {:ok, _bet} = Betting.place_bet(match, "802", "win", 100)
     assert_receive {:edit_message, @channel_id, @message_id, edit_opts}, 2_000
     assert [embed] = edit_opts[:embeds]
-    assert Enum.any?(embed.fields, fn field -> field.name =~ "Simon • 100 🪙" end)
+    assert Enum.any?(embed.fields, fn field -> field.name =~ "Simon · 100 🪙" end)
 
     {:ok, :resolved, _} = Betting.resolve_match(Betting.get_match(match.id), "win", "801")
 
     assert_receive {:edit_message, @channel_id, @message_id, resolved_opts}, 2_000
     assert [resolved_embed] = resolved_opts[:embeds]
     assert resolved_opts[:components] == []
-    assert resolved_embed.fields |> List.first() |> Map.fetch!(:value) =~ "RESOLVED"
+    assert resolved_embed.description =~ "🏁 Simon takes it"
+    assert resolved_embed.fields |> List.first() |> Map.fetch!(:name) == "Payouts"
 
     # One-sided pile-on: 802 gets stake (100) + capped winnings (100) back.
     assert_receive {:create_message, @channel_id, results_opts}, 2_000

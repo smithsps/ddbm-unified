@@ -17,8 +17,7 @@ defmodule Ddbm.Admin do
   @doc "Returns the configured admin Discord ids as a list of strings."
   @spec admin_ids() :: [String.t()]
   def admin_ids do
-    :ddbm_web
-    |> Application.get_env(:admin_discord_ids, "")
+    (Application.get_env(:ddbm_web, :admin_discord_ids) || "")
     |> String.split(",")
     |> Enum.map(&String.trim/1)
     |> Enum.reject(&(&1 == ""))

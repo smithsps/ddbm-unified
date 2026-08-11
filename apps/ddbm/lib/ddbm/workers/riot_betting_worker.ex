@@ -424,7 +424,7 @@ defmodule Ddbm.Workers.RiotBettingWorker do
     attrs = %{
       guild_id: guild_id,
       type: "league",
-      title: "Will #{format_names(names)} win? (League)",
+      title: "Will #{format_names(names)} win?",
       subject_discord_id: primary_link.discord_user_id,
       subject_puuid: subject.puuid,
       subjects: subjects,

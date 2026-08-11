@@ -255,10 +255,12 @@ defmodule DdbmWeb.TokenComponents do
                 <span class={[
                   "font-medium",
                   entry.user_id == @current_user_id && "text-primary"
-                ]}>{entry.display_name}<span
-                  :if={entry.user_id == @current_user_id}
-                  class="ml-2 text-xs"
-                >(You)</span></span>
+                ]}>
+                  {entry.display_name}<span
+                    :if={entry.user_id == @current_user_id}
+                    class="ml-2 text-xs"
+                  >(You)</span>
+                </span>
               </div>
             </td>
             <td :for={col <- @col} class="px-6 py-4 text-right">{render_slot(col, entry)}</td>

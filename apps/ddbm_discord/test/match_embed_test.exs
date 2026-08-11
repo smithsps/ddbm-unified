@@ -75,20 +75,20 @@ defmodule DdbmDiscord.MatchEmbedTest do
       ids = custom_ids(components)
       assert ids == ["bet:7:win", "bet:7:lose", "betnotify:7:toggle"]
       assert List.last(List.last(components).components).label == "🔔"
-      assert Enum.map(hd(components).components, & &1.label) == ["✅ Bet WIN", "❌ Bet LOSE"]
+      assert Enum.map(hd(components).components, & &1.label) == ["Bet WIN", "Bet LOSE"]
     end
 
     test "custom labels appear on buttons and fields" do
       m = match(option_win_label: "Simon", option_lose_label: "Vougz")
 
       assert Enum.map(hd(MatchEmbed.components(m)).components, & &1.label) == [
-               "✅ Bet Simon",
-               "❌ Bet Vougz"
+               "Bet Simon",
+               "Bet Vougz"
              ]
 
-      [_status, win, lose] = MatchEmbed.embed(m).fields
-      assert win.name =~ "✅ Simon"
-      assert lose.name =~ "❌ Vougz"
+      [win, lose] = MatchEmbed.embed(m).fields
+      assert win.name =~ "Simon · 0 🪙"
+      assert lose.name =~ "Vougz · 0 🪙"
     end
 
     test "open-but-past-lock match shows no buttons" do
@@ -128,7 +128,7 @@ defmodule DdbmDiscord.MatchEmbedTest do
         )
 
       description = MatchEmbed.embed(m).description
-      assert description =~ "👥 **Playing:**"
+      assert description =~ "**Playing:**"
       assert description =~ "one & two"
     end
 
@@ -143,7 +143,7 @@ defmodule DdbmDiscord.MatchEmbedTest do
           ]
         )
 
-      assert MatchEmbed.embed(m).description =~ "👥 **Playing:** one & two"
+      assert MatchEmbed.embed(m).description =~ "**Playing:** one & two"
       refute MatchEmbed.embed(m).description =~ "one — **Lee Sin**"
     end
 
@@ -154,7 +154,7 @@ defmodule DdbmDiscord.MatchEmbedTest do
       m = match(auto: true, subjects: [%MatchSubject{discord_user_id: "one", champion_id: 64}])
       description = MatchEmbed.embed(m).description
 
-      assert description =~ "👤 **Playing:** <:LeeSin:555> one"
+      assert description =~ "**Playing:** <:LeeSin:555> one"
       refute description =~ "League of Legends • Riot tracked"
       refute description =~ "Riot settles the result automatically"
     end
@@ -176,8 +176,7 @@ defmodule DdbmDiscord.MatchEmbedTest do
         )
 
       description = MatchEmbed.embed(m).description
-      assert description =~ "🤝 **Allies**\nAhri Lee Sin"
-      assert description =~ "⚔️ **Enemies**\nAhri Lee Sin"
+      assert description =~ "Ahri Lee Sin  vs  ⚔️ Ahri Lee Sin"
     end
 
     test "lists both full teams when riot_participants are present" do
@@ -199,8 +198,7 @@ defmodule DdbmDiscord.MatchEmbedTest do
       description = MatchEmbed.embed(m).description
       # Emojis are disabled in test, so entries fall back to champion names;
       # the subject sits on team 200, so Ahri's team is the allied side.
-      assert description =~ "🤝 **Allies**\nAhri Ahri Ahri Ahri Ahri"
-      assert description =~ "⚔️ **Enemies**\nLee Sin Lee Sin Lee Sin Lee Sin Lee Sin"
+      assert description =~ "Ahri Ahri Ahri Ahri Ahri  vs  ⚔️ Lee Sin Lee Sin Lee Sin Lee Sin Lee Sin"
     end
 
     test "shows no team lines without riot_participants" do
@@ -237,7 +235,7 @@ defmodule DdbmDiscord.MatchEmbedTest do
       refute MatchEmbed.embed(match(game_started_at: started)).description =~ "⏱️"
     end
 
-    test "leads with status and summarizes both pools" do
+    test "puts status in the description and summarizes both pools" do
       m =
         match(
           bets: [
@@ -247,26 +245,25 @@ defmodule DdbmDiscord.MatchEmbedTest do
         )
 
       embed = MatchEmbed.embed(m)
-      [status, win, lose] = embed.fields
+      [win, lose] = embed.fields
 
-      assert status.name == "Status"
-      assert status.value =~ "BETTING OPEN"
-      refute status.value =~ "\n"
-      assert win.name =~ "✅ WIN • 125 🪙 • 1 bet"
-      assert lose.name =~ "❌ LOSE • 75 🪙 • 1 bet"
+      refute Enum.any?(embed.fields, &(&1.name == "Status"))
+      assert embed.description =~ "🟢 Betting open — closes"
+      assert win.name == "WIN · 125 🪙"
+      assert lose.name == "LOSE · 75 🪙"
       assert embed.footer.text == "Market #1"
     end
 
     test "shows bettor names and accumulated amounts while betting is open" do
       bets = [%BetRecord{user_id: "alice", side: "win", amount: 125}]
 
-      [_status, open_win, _lose] = MatchEmbed.embed(match(bets: bets)).fields
-      assert open_win.value =~ "alice — **125**"
+      [open_win, _lose] = MatchEmbed.embed(match(bets: bets)).fields
+      assert open_win.value =~ "alice · 125"
 
-      [_status, locked_win, locked_lose] =
+      [locked_win, locked_lose] =
         MatchEmbed.embed(match(state: "locked", bets: bets)).fields
 
-      assert locked_win.value =~ "alice — **125**"
+      assert locked_win.value =~ "alice · 125"
       assert locked_lose.value =~ "No bets"
     end
 
@@ -286,9 +283,13 @@ defmodule DdbmDiscord.MatchEmbedTest do
       ids = custom_ids(MatchEmbed.components(m))
       assert "counter:17:call" in ids
       assert "counter:17:raise" in ids
+
+      labels = Enum.map(List.last(MatchEmbed.components(m)).components, & &1.label)
+      assert "Even it — 41 on LOSE" in labels
+      assert "Raise 62" in labels
     end
 
-    test "shows stake to returned coins after resolution" do
+    test "shows stored net payouts after resolution" do
       m =
         match(
           state: "resolved",
@@ -299,21 +300,11 @@ defmodule DdbmDiscord.MatchEmbedTest do
           ]
         )
 
-      [_status, win, lose] = MatchEmbed.embed(m).fields
-      assert win.value =~ "alice — **100 → 185** 🪙"
-      assert lose.value =~ "bob — **70 → 0** 🪙"
-    end
-
-    test "marks the winning pool after resolution" do
-      m =
-        match(
-          state: "resolved",
-          outcome: "win",
-          bets: [%BetRecord{user_id: "alice", side: "win", amount: 100}]
-        )
-
-      [_status, win, _lose] = MatchEmbed.embed(m).fields
-      assert win.name =~ "🏆 WIN • WINNER"
+      [payouts] = MatchEmbed.embed(m).fields
+      assert payouts.name == "Payouts"
+      assert payouts.value =~ "📈 alice +85"
+      assert payouts.value =~ "📉 bob −70"
+      assert MatchEmbed.embed(m).description =~ "🏁 WIN takes it — 70 🪙 pool"
     end
 
     test "summarizes bettors beyond the Discord-friendly display limit" do
@@ -322,8 +313,38 @@ defmodule DdbmDiscord.MatchEmbedTest do
           %BetRecord{user_id: "bettor-#{id}", side: "win", amount: id}
         end)
 
-      [_status, win, _lose] = MatchEmbed.embed(match(state: "locked", bets: bets)).fields
+      [win, _lose] = MatchEmbed.embed(match(state: "locked", bets: bets)).fields
       assert win.value =~ "…and 2 more"
+    end
+
+    test "brands league titles and labels custom titles" do
+      assert MatchEmbed.embed(match(type: "league", title: "Will voug win? (League)")).title ==
+               "🎲 Will voug win?"
+
+      assert MatchEmbed.embed(match(title: "A prop")).title == "🎲 A prop (Custom)"
+    end
+
+    test "adds implied odds to bet buttons and locked side fields" do
+      bets = [
+        %BetRecord{user_id: "alice", side: "win", amount: 100},
+        %BetRecord{user_id: "bob", side: "lose", amount: 200}
+      ]
+
+      labels = Enum.map(hd(MatchEmbed.components(match(bets: bets))).components, & &1.label)
+      assert labels == ["Bet WIN · 3×", "Bet LOSE · 1.5×"]
+
+      [win, lose] = MatchEmbed.embed(match(state: "locked", bets: bets)).fields
+      assert win.name == "WIN · 100 🪙 · pays 3×"
+      assert lose.name == "LOSE · 200 🪙 · pays 1.5×"
+    end
+
+    test "shows canceled refunds in one field" do
+      [refunds] =
+        MatchEmbed.embed(
+          match(state: "canceled", bets: [%BetRecord{user_id: "alice", side: "win", amount: 100}])
+        ).fields
+
+      assert refunds == %{name: "Refunds", value: "↩️ alice 100", inline: false}
     end
   end
 
