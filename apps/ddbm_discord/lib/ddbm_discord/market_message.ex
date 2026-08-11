@@ -52,7 +52,11 @@ defmodule DdbmDiscord.MarketMessage do
     [
       components: [%{type: 17, accent_color: color_for(match), components: children}],
       flags: 32_768,
-      allowed_mentions: if(mention, do: %{parse: ["roles"]}, else: %{parse: []})
+      # Nostrum's Helpers.prepare_allowed_mentions/1 crashes on a raw
+      # single-key map (its "parse many" branch reduces over the map's own
+      # entries and mishandles a 1-element list) — pass its shorthand atoms
+      # instead of a Discord-shaped %{parse: [...]} map.
+      allowed_mentions: if(mention, do: :roles, else: :none)
     ]
   end
 

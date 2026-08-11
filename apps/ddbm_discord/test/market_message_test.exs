@@ -63,7 +63,7 @@ defmodule DdbmDiscord.MarketMessageTest do
       assert options[:flags] == 32_768
       refute Keyword.has_key?(options, :content)
       refute Keyword.has_key?(options, :embeds)
-      assert options[:allowed_mentions] == %{parse: ["roles"]}
+      assert options[:allowed_mentions] == :roles
 
       [container] = options[:components]
       assert container.type == 17
