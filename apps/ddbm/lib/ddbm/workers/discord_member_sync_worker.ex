@@ -24,15 +24,27 @@ defmodule Ddbm.Workers.DiscordMemberSyncWorker do
   alias Ddbm.Discord
 
   @impl Oban.Worker
-  def perform(%Oban.Job{args: %{"guild_id" => guild_id}}) do
-    Logger.info("Starting Oban Discord member sync for guild #{guild_id}")
+  def perform(%Oban.Job{args: args}) do
+    case resolve_guild_id(args) do
+      nil ->
+        Logger.warning("Discord member sync skipped: no guild id in job args or config")
+        :ok
 
-    guild_id = String.to_integer(guild_id)
-
-    {:ok, count} = sync_guild_members(guild_id)
-    Logger.info("Discord member sync complete. #{count} members cached.")
-    :ok
+      guild_id ->
+        Logger.info("Starting Oban Discord member sync for guild #{guild_id}")
+        {:ok, count} = sync_guild_members(guild_id)
+        Logger.info("Discord member sync complete. #{count} members cached.")
+        :ok
+    end
   end
+
+  # The weekly cron entry in config/config.exs schedules this worker with no
+  # args at all, so it must fall back to the configured guild; manual/ad-hoc
+  # enqueues can still target a specific guild via args.
+  defp resolve_guild_id(%{"guild_id" => guild_id}) when is_binary(guild_id),
+    do: String.to_integer(guild_id)
+
+  defp resolve_guild_id(_args), do: Application.get_env(:ddbm_discord, :guild_id)
 
   defp sync_guild_members(guild_id) do
     all_members = fetch_all_members(guild_id, [], nil)

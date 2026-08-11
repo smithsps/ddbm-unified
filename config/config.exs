@@ -54,7 +54,9 @@ config :ddbm, Oban,
        # Riot auto-betting: open/end-detect/resolve matches from the live feed
        {"* * * * *", Ddbm.Workers.RiotBettingWorker},
        # Refresh cached Riot IDs daily at 4:30am UTC
-       {"30 4 * * *", Ddbm.Workers.RiotAccountRefreshWorker}
+       {"30 4 * * *", Ddbm.Workers.RiotAccountRefreshWorker},
+       # Detect and recover a wedged Discord gateway connection
+       {"*/2 * * * *", Ddbm.Workers.GatewayHealthCheckWorker}
      ]},
     {Oban.Plugins.Pruner, max_age: 60 * 60 * 24 * 7},
     {Oban.Plugins.Lifeline, rescue_after: :timer.minutes(30)}
