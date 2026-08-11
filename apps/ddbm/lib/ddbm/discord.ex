@@ -23,6 +23,11 @@ defmodule Ddbm.Discord do
     Ddbm.Discord.MemberCache.get_display_name(discord_id, guild_id)
   end
 
+  @doc "Returns a member's display name, with a stable fallback for missing members."
+  def display_name(discord_id, guild_id) do
+    get_display_name(discord_id, guild_id) || "User #{discord_id}"
+  end
+
   @doc """
   Gets avatar URL for a Discord user from the cache/database.
   Returns nil if not found.

@@ -6,36 +6,6 @@ defmodule DdbmWeb.TokenComponents do
   use Phoenix.Component
 
   alias Ddbm.Tokens.Token
-  alias Ddbm.Discord
-
-  @doc """
-  Displays a token badge with emoji and amount.
-
-  ## Examples
-
-      <.token_badge token="carry" amount={3} />
-      <.token_badge token="leader" amount={1} />
-
-  """
-  attr :token, :string, required: true
-  attr :amount, :integer, required: true
-  attr :class, :string, default: ""
-
-  def token_badge(assigns) do
-    token_def = Token.get(assigns.token)
-    assigns = assign(assigns, :token_def, token_def)
-
-    ~H"""
-    <span class={[
-      "inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full",
-      "bg-base-200 text-sm font-medium",
-      @class
-    ]}>
-      <span class="text-lg">{@token_def.icon}</span>
-      <span>{@amount}</span>
-    </span>
-    """
-  end
 
   @doc """
   Displays a transaction row.
@@ -54,10 +24,10 @@ defmodule DdbmWeb.TokenComponents do
     token_def = Token.get(assigns.transaction.token)
     guild_id = Application.get_env(:ddbm_discord, :guild_id)
 
-    sender_name = Discord.get_display_name(assigns.transaction.sender_user_id, guild_id)
-    receiver_name = Discord.get_display_name(assigns.transaction.user_id, guild_id)
-    sender_avatar = Discord.get_avatar(assigns.transaction.sender_user_id, guild_id)
-    receiver_avatar = Discord.get_avatar(assigns.transaction.user_id, guild_id)
+    sender_name = Ddbm.Discord.display_name(assigns.transaction.sender_user_id, guild_id)
+    receiver_name = Ddbm.Discord.display_name(assigns.transaction.user_id, guild_id)
+    sender_avatar = Ddbm.Discord.get_avatar(assigns.transaction.sender_user_id, guild_id)
+    receiver_avatar = Ddbm.Discord.get_avatar(assigns.transaction.user_id, guild_id)
 
     is_received = assigns.transaction.user_id == assigns.current_user_id
     is_sent = assigns.transaction.sender_user_id == assigns.current_user_id
@@ -155,7 +125,7 @@ defmodule DdbmWeb.TokenComponents do
             <% end %>
           </div>
           <div class="text-sm text-base-content/60">
-            {Calendar.strftime(@transaction.inserted_at, "%b %d, %Y at %I:%M %p")}
+            {DdbmWeb.CoreComponents.format_datetime(@transaction.inserted_at)}
           </div>
         </div>
       </div>
@@ -192,7 +162,6 @@ defmodule DdbmWeb.TokenComponents do
     <%= if @user.discord_avatar do %>
       <img
         src={@user.discord_avatar}
-        }
         alt={@user.discord_username}
         class={[@size_classes, "rounded-full ring-2 ring-primary/30", @class]}
       />
@@ -242,107 +211,57 @@ defmodule DdbmWeb.TokenComponents do
     """
   end
 
-  @doc """
-  Displays a leaderboard table.
-
-  ## Examples
-
-      <.leaderboard_table token="carry" entries={@leaderboard_entries} current_user_id={@current_user.discord_id} />
-
-  """
-  attr :token, :string, required: true
+  attr :id, :string, required: true
   attr :entries, :list, required: true
   attr :current_user_id, :string, default: nil
-  attr :class, :string, default: ""
+
+  slot :col, required: true do
+    attr :label, :string, required: true
+  end
 
   def leaderboard_table(assigns) do
-    token_def = Token.get(assigns.token)
-    guild_id = Application.get_env(:ddbm_discord, :guild_id)
-
-    # Use ETS-cached lookups for names and avatars
-    entries_with_names =
-      Enum.map(assigns.entries, fn entry ->
-        display_name = Discord.get_display_name(entry.user_id, guild_id)
-        avatar_url = Discord.get_avatar(entry.user_id, guild_id)
-
-        entry
-        |> Map.put(:display_name, display_name)
-        |> Map.put(:avatar_url, avatar_url)
-      end)
-
-    assigns =
-      assigns
-      |> assign(:token_def, token_def)
-      |> assign(:entries_with_names, entries_with_names)
-
     ~H"""
-    <div class={["overflow-hidden rounded-lg bg-base-100 shadow-sm", @class]}>
+    <div id={@id} class="overflow-hidden rounded-lg bg-base-100 shadow-sm">
       <table class="w-full">
         <thead class="bg-base-300/30">
           <tr>
-            <th class="px-6 py-3 text-left text-xs font-medium text-base-content/60 uppercase tracking-wider">
-              Rank
-            </th>
-            <th class="px-6 py-3 text-left text-xs font-medium text-base-content/60 uppercase tracking-wider">
-              User
-            </th>
-            <th class="px-6 py-3 text-right text-xs font-medium text-base-content/60 uppercase tracking-wider">
-              {@token_def.icon} Total
-            </th>
+            <th class="px-6 py-3 text-left">Rank</th>
+            <th class="px-6 py-3 text-left">User</th>
+            <th :for={col <- @col} class="px-6 py-3 text-right">{col.label}</th>
           </tr>
         </thead>
         <tbody class="divide-y divide-base-300/30">
           <tr
-            :for={{entry, index} <- Enum.with_index(@entries_with_names, 1)}
-            class={[
-              "hover:bg-base-200 transition-colors",
-              entry.user_id == @current_user_id && "bg-base-200"
-            ]}
+            :for={{entry, rank} <- Enum.with_index(@entries, 1)}
+            class={["hover:bg-base-200", entry.user_id == @current_user_id && "bg-base-200"]}
           >
-            <td class="px-6 py-4 whitespace-nowrap">
-              <div class="flex items-center gap-2">
-                <%= cond do %>
-                  <% index == 1 -> %>
-                    <span class="text-2xl">🥇</span>
-                  <% index == 2 -> %>
-                    <span class="text-2xl">🥈</span>
-                  <% index == 3 -> %>
-                    <span class="text-2xl">🥉</span>
-                  <% true -> %>
-                    <span class="text-sm text-base-content/60">#{index}</span>
-                <% end %>
-              </div>
+            <td class="px-6 py-4">
+              {if rank <= 3, do: Enum.at(["🥇", "🥈", "🥉"], rank - 1), else: rank}
             </td>
-            <td class="px-6 py-4 whitespace-nowrap">
+            <td class="px-6 py-4">
               <div class="flex items-center gap-3">
-                <%= if entry.avatar_url do %>
-                  <img
-                    src={entry.avatar_url}
-                    alt={entry.display_name}
-                    class="w-8 h-8 rounded-full ring-2 ring-primary/30"
-                  />
-                <% else %>
-                  <div class={[
-                    "w-8 h-8 rounded-full bg-primary",
-                    "flex items-center justify-center text-primary-content font-bold text-sm"
-                  ]}>
-                    {String.first(entry.display_name)}
-                  </div>
-                <% end %>
+                <img
+                  :if={entry.avatar_url}
+                  src={entry.avatar_url}
+                  alt={entry.display_name}
+                  class="size-8 rounded-full"
+                />
+                <span
+                  :if={!entry.avatar_url}
+                  class="size-8 rounded-full bg-primary text-primary-content flex items-center justify-center"
+                >
+                  {String.first(entry.display_name)}
+                </span>
                 <span class={[
                   "font-medium",
                   entry.user_id == @current_user_id && "text-primary"
-                ]}>
-                  {entry.display_name}
-                  <%= if entry.user_id == @current_user_id do %>
-                    <span class="ml-2 text-xs text-primary/80">(You)</span>
-                  <% end %>
-                </span>
+                ]}>{entry.display_name}<span
+                  :if={entry.user_id == @current_user_id}
+                  class="ml-2 text-xs"
+                >(You)</span></span>
               </div>
             </td>
-            <td class="px-6 py-4 whitespace-nowrap text-right">
-              <span class="text-lg font-bold text-base-content">{entry.total}</span>
-            </td>
+            <td :for={col <- @col} class="px-6 py-4 text-right">{render_slot(col, entry)}</td>
           </tr>
         </tbody>
       </table>

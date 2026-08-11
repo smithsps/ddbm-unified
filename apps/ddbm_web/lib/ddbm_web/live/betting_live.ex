@@ -71,22 +71,14 @@ defmodule DdbmWeb.BettingLive do
   @impl true
   def render(assigns) do
     ~H"""
-    <Layouts.app flash={@flash} current_user={@current_user}>
+    <Layouts.app flash={@flash} current_user={@current_user} current_path={assigns[:current_path]}>
       <div class="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
         <h1 class="text-3xl font-bold text-base-content mb-6">Betting</h1>
 
         <%!-- Coin summary --%>
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 mb-8">
-          <div class="p-6 rounded-xl bg-base-100 shadow-sm">
-            <div class="text-4xl mb-2">🪙</div>
-            <div class="text-3xl font-bold text-base-content">{@balance}</div>
-            <div class="text-sm text-base-content/60">Coin balance</div>
-          </div>
-          <div class="p-6 rounded-xl bg-base-100 shadow-sm" id="pool-balance-card">
-            <div class="text-4xl mb-2">🏦</div>
-            <div class="text-3xl font-bold text-base-content">{@pool_balance}</div>
-            <div class="text-sm text-base-content/60">Overflow pool</div>
-          </div>
+          <.stat_card icon="🪙" value={@balance} label="Coin balance" />
+          <.stat_card id="pool-balance-card" icon="🏦" value={@pool_balance} label="Overflow pool" />
         </div>
 
         <%!-- Authoritative Riot betting records --%>
@@ -161,13 +153,18 @@ defmodule DdbmWeb.BettingLive do
         <%!-- Active matches --%>
         <div class="mb-8">
           <h2 class="text-xl font-bold text-base-content mb-4">Active matches</h2>
-          <div id="matches" phx-update="stream" class="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <div
-              id="no-active-matches"
-              class="hidden only:block p-8 text-center rounded-lg bg-base-100 shadow-sm text-base-content/60"
-            >
-              No active matches.
-            </div>
+          <.empty_state
+            :if={@matches_count == 0}
+            id="no-active-matches"
+            icon="🎲"
+            title="No active matches"
+          />
+          <div
+            :if={@matches_count > 0}
+            id="matches"
+            phx-update="stream"
+            class="grid grid-cols-1 md:grid-cols-2 gap-4"
+          >
             <.match_card :for={{id, match} <- @streams.matches} id={id} match={match} />
           </div>
         </div>
@@ -175,13 +172,13 @@ defmodule DdbmWeb.BettingLive do
         <%!-- History --%>
         <div>
           <h2 class="text-xl font-bold text-base-content mb-4">History</h2>
-          <div id="history" phx-update="stream" class="space-y-3">
-            <div
-              id="no-history"
-              class="hidden only:block p-8 text-center rounded-lg bg-base-100 shadow-sm text-base-content/60"
-            >
-              No resolved matches yet.
-            </div>
+          <.empty_state
+            :if={@history_count == 0}
+            id="no-history"
+            icon="📜"
+            title="No resolved matches yet"
+          />
+          <div :if={@history_count > 0} id="history" phx-update="stream" class="space-y-3">
             <.history_row :for={{id, match} <- @streams.history} id={id} match={match} />
           </div>
         </div>
@@ -293,6 +290,8 @@ defmodule DdbmWeb.BettingLive do
       :bet_form,
       to_form(%{"match_id" => default_match_id, "side" => "win", "amount" => ""}, as: :bet)
     )
+    |> assign(:matches_count, length(active))
+    |> assign(:history_count, length(history))
     |> stream(
       :matches,
       Enum.map(active, &decorate(&1, guild_id, Map.get(user_bets, &1.id))),
@@ -384,9 +383,7 @@ defmodule DdbmWeb.BettingLive do
     |> Enum.join("\n")
   end
 
-  defp display_name(discord_id, guild_id) do
-    Discord.get_display_name(discord_id, guild_id) || "User #{discord_id}"
-  end
+  defp display_name(discord_id, guild_id), do: Discord.display_name(discord_id, guild_id)
 
   defp decorate_record(holder, guild_id) do
     {icon, label, metric} =

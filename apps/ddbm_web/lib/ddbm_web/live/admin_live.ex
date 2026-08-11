@@ -1,5 +1,6 @@
 defmodule DdbmWeb.AdminLive do
   use DdbmWeb, :live_view
+  import DdbmWeb.AdminComponents
 
   alias Ddbm.Discord
   alias DdbmWeb.AdminAccess
@@ -51,7 +52,7 @@ defmodule DdbmWeb.AdminLive do
   @impl true
   def render(assigns) do
     ~H"""
-    <Layouts.app flash={@flash} current_user={@current_user}>
+    <Layouts.app flash={@flash} current_user={@current_user} current_path={assigns[:current_path]}>
       <.admin_shell
         active={:streaming}
         title="Streaming Dashboard"
@@ -69,58 +70,38 @@ defmodule DdbmWeb.AdminLive do
         </:actions>
 
         <%!-- View Mode Tabs --%>
-        <div class="mb-6">
-          <div class="flex gap-2 border-b border-base-300">
-            <button
-              phx-click="toggle_view_mode"
-              phx-value-mode="active_streams"
-              class={[
-                "px-4 py-3 font-medium transition-all border-b-2 flex items-center gap-2",
-                @view_mode == :active_streams &&
-                  "border-primary text-primary",
-                @view_mode != :active_streams &&
-                  "border-transparent text-base-content/60 hover:text-base-content hover:border-base-300"
-              ]}
+        <.tab_strip id="admin-streaming-tabs" class="mb-6">
+          <:tab
+            event="toggle_view_mode"
+            params={%{mode: "active_streams"}}
+            active={@view_mode == :active_streams}
+          >
+            <span class="text-lg">🔴</span>
+            <span>Active Streams</span>
+            <span
+              :if={@active_count > 0}
+              class="px-2 py-0.5 rounded-full text-xs font-bold bg-primary text-primary-content"
             >
-              <span class="text-lg">🔴</span>
-              <span>Active Streams</span>
-              <span
-                :if={@active_count > 0}
-                class="px-2 py-0.5 rounded-full text-xs font-bold bg-primary text-primary-content"
-              >
-                {@active_count}
-              </span>
-            </button>
-            <button
-              phx-click="toggle_view_mode"
-              phx-value-mode="stream_history"
-              class={[
-                "px-4 py-3 font-medium transition-all border-b-2 flex items-center gap-2",
-                @view_mode == :stream_history &&
-                  "border-primary text-primary",
-                @view_mode != :stream_history &&
-                  "border-transparent text-base-content/60 hover:text-base-content hover:border-base-300"
-              ]}
-            >
-              <span class="text-lg">📜</span>
-              <span>History</span>
-            </button>
-            <button
-              phx-click="toggle_view_mode"
-              phx-value-mode="statistics"
-              class={[
-                "px-4 py-3 font-medium transition-all border-b-2 flex items-center gap-2",
-                @view_mode == :statistics &&
-                  "border-primary text-primary",
-                @view_mode != :statistics &&
-                  "border-transparent text-base-content/60 hover:text-base-content hover:border-base-300"
-              ]}
-            >
-              <span class="text-lg">📊</span>
-              <span>Statistics</span>
-            </button>
-          </div>
-        </div>
+              {@active_count}
+            </span>
+          </:tab>
+          <:tab
+            event="toggle_view_mode"
+            params={%{mode: "stream_history"}}
+            active={@view_mode == :stream_history}
+          >
+            <span class="text-lg">📜</span>
+            <span>History</span>
+          </:tab>
+          <:tab
+            event="toggle_view_mode"
+            params={%{mode: "statistics"}}
+            active={@view_mode == :statistics}
+          >
+            <span class="text-lg">📊</span>
+            <span>Statistics</span>
+          </:tab>
+        </.tab_strip>
 
         <%!-- Content --%>
         <%= case @view_mode do %>
@@ -144,13 +125,9 @@ defmodule DdbmWeb.AdminLive do
     ~H"""
     <div>
       <%= if @active_count == 0 do %>
-        <div class="p-12 text-center rounded-lg bg-base-100 shadow-sm">
-          <div class="text-6xl mb-4">📺</div>
-          <p class="text-base-content/60 mb-2">No one is streaming right now</p>
-          <p class="text-sm text-base-content/50">
-            Active streams will appear here when members start streaming.
-          </p>
-        </div>
+        <.empty_state icon="📺" title="No one is streaming right now">
+          Active streams will appear here when members start streaming.
+        </.empty_state>
       <% else %>
         <div
           id="streams"
@@ -168,13 +145,9 @@ defmodule DdbmWeb.AdminLive do
     ~H"""
     <div>
       <%= if @history_count == 0 do %>
-        <div class="p-12 text-center rounded-lg bg-base-100 shadow-sm">
-          <div class="text-6xl mb-4">📜</div>
-          <p class="text-base-content/60 mb-2">No stream history yet</p>
-          <p class="text-sm text-base-content/50">
-            Completed streams will appear here.
-          </p>
-        </div>
+        <.empty_state icon="📜" title="No stream history yet">
+          Completed streams will appear here.
+        </.empty_state>
       <% else %>
         <div id="streams" phx-update="stream" class="space-y-3">
           <.stream_history_row
@@ -193,45 +166,16 @@ defmodule DdbmWeb.AdminLive do
     ~H"""
     <div>
       <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 mb-8">
-        <div class="p-6 rounded-xl bg-base-100 shadow-sm hover:shadow-md transition-shadow">
-          <div class="text-4xl mb-3">📊</div>
-          <div class="text-3xl font-bold text-base-content mb-1">{@stats.total_streams}</div>
-          <div class="text-sm text-base-content/60">Total Streams</div>
-        </div>
-
-        <div class="p-6 rounded-xl bg-base-100 shadow-sm hover:shadow-md transition-shadow">
-          <div class="text-4xl mb-3">⏱️</div>
-          <div class="text-3xl font-bold text-base-content mb-1">
-            {format_duration(@stats.total_duration)}
-          </div>
-          <div class="text-sm text-base-content/60">Total Stream Time</div>
-        </div>
-
-        <div class="p-6 rounded-xl bg-base-100 shadow-sm hover:shadow-md transition-shadow">
-          <div class="text-4xl mb-3">📈</div>
-          <div class="text-3xl font-bold text-base-content mb-1">
-            {format_duration(@stats.avg_duration)}
-          </div>
-          <div class="text-sm text-base-content/60">Average Duration</div>
-        </div>
-
-        <div class="p-6 rounded-xl bg-base-100 shadow-sm hover:shadow-md transition-shadow">
-          <div class="text-4xl mb-3">🎮</div>
-          <div class="text-3xl font-bold text-base-content mb-1">{@stats.unique_streamers}</div>
-          <div class="text-sm text-base-content/60">Unique Streamers</div>
-        </div>
-
-        <div class="p-6 rounded-xl bg-base-100 shadow-sm hover:shadow-md transition-shadow">
-          <div class="text-4xl mb-3">🔴</div>
-          <div class="text-3xl font-bold text-base-content mb-1">{@stats.active_now}</div>
-          <div class="text-sm text-base-content/60">Currently Live</div>
-        </div>
-
-        <div class="p-6 rounded-xl bg-base-100 shadow-sm hover:shadow-md transition-shadow">
-          <div class="text-4xl mb-3">🏆</div>
-          <div class="text-3xl font-bold text-base-content mb-1">{@stats.most_popular_platform}</div>
-          <div class="text-sm text-base-content/60">Top Platform</div>
-        </div>
+        <.stat_card icon="📊" value={@stats.total_streams} label="Total Streams" />
+        <.stat_card
+          icon="⏱️"
+          value={format_duration(@stats.total_duration)}
+          label="Total Stream Time"
+        />
+        <.stat_card icon="📈" value={format_duration(@stats.avg_duration)} label="Average Duration" />
+        <.stat_card icon="🎮" value={@stats.unique_streamers} label="Unique Streamers" />
+        <.stat_card icon="🔴" value={@stats.active_now} label="Currently Live" />
+        <.stat_card icon="🏆" value={@stats.most_popular_platform} label="Top Platform" />
       </div>
 
       <%!-- Top Streamers --%>
@@ -474,10 +418,6 @@ defmodule DdbmWeb.AdminLive do
 
   defp get_display_name(discord_id, guild_id) do
     Discord.get_display_name(discord_id, guild_id) || "Unknown User"
-  end
-
-  defp format_datetime(datetime) do
-    Calendar.strftime(datetime, "%b %d, %Y at %I:%M %p")
   end
 
   defp format_relative_time(datetime) do

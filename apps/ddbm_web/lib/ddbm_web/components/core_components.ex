@@ -80,43 +80,6 @@ defmodule DdbmWeb.CoreComponents do
   end
 
   @doc """
-  Renders a button with navigation support.
-
-  ## Examples
-
-      <.button>Send!</.button>
-      <.button phx-click="go" variant="primary">Send!</.button>
-      <.button navigate={~p"/"}>Home</.button>
-  """
-  attr :rest, :global, include: ~w(href navigate patch method download name value disabled)
-  attr :class, :string
-  attr :variant, :string, values: ~w(primary)
-  slot :inner_block, required: true
-
-  def button(%{rest: rest} = assigns) do
-    variants = %{"primary" => "btn-primary", nil => "btn-primary btn-soft"}
-
-    assigns =
-      assign_new(assigns, :class, fn ->
-        ["btn", Map.fetch!(variants, assigns[:variant])]
-      end)
-
-    if rest[:href] || rest[:navigate] || rest[:patch] do
-      ~H"""
-      <.link class={@class} {@rest}>
-        {render_slot(@inner_block)}
-      </.link>
-      """
-    else
-      ~H"""
-      <button class={@class} {@rest}>
-        {render_slot(@inner_block)}
-      </button>
-      """
-    end
-  end
-
-  @doc """
   Renders an input with label and error messages.
 
   A `Phoenix.HTML.FormField` may be passed as argument,
@@ -391,6 +354,206 @@ defmodule DdbmWeb.CoreComponents do
     </ul>
     """
   end
+
+  attr :id, :string, required: true
+  attr :class, :string, default: nil
+
+  slot :tab, required: true do
+    attr :id, :string
+    attr :active, :boolean, required: true
+    attr :event, :string
+    attr :params, :map
+    attr :patch, :string
+  end
+
+  def tab_strip(assigns) do
+    tabs =
+      Enum.map(assigns.tab, fn tab ->
+        Map.put(
+          tab,
+          :value_attrs,
+          Map.new(tab[:params] || %{}, fn {key, value} -> {"phx-value-#{key}", value} end)
+        )
+      end)
+
+    assigns = assign(assigns, :tabs, tabs)
+
+    ~H"""
+    <div id={@id} class={["join shadow-sm", @class]}>
+      <%= for tab <- @tabs do %>
+        <%= if tab[:patch] do %>
+          <.link
+            id={tab[:id]}
+            patch={tab[:patch]}
+            class={[
+              "join-item px-4 py-2 font-medium transition-all",
+              tab[:active] && "bg-primary text-primary-content",
+              !tab[:active] && "bg-base-100 text-base-content hover:bg-base-300/50"
+            ]}
+          >
+            {render_slot(tab)}
+          </.link>
+        <% else %>
+          <button
+            id={tab[:id]}
+            type="button"
+            phx-click={JS.push(tab[:event], value: tab[:params] || %{})}
+            {tab[:value_attrs]}
+            class={[
+              "join-item px-4 py-2 font-medium transition-all",
+              tab[:active] && "bg-primary text-primary-content",
+              !tab[:active] && "bg-base-100 text-base-content hover:bg-base-300/50"
+            ]}
+          >
+            {render_slot(tab)}
+          </button>
+        <% end %>
+      <% end %>
+    </div>
+    """
+  end
+
+  attr :id, :string, default: nil
+  attr :icon, :string, required: true
+  attr :value, :any, required: true
+  attr :label, :string, required: true
+  attr :class, :string, default: nil
+
+  def stat_card(assigns) do
+    ~H"""
+    <div id={@id} class={["p-6 rounded-xl bg-base-100 shadow-sm", @class]}>
+      <div class="text-3xl mb-2">{@icon}</div>
+      <div class="text-3xl font-bold text-base-content mb-1">{@value}</div>
+      <div class="text-sm text-base-content/60">{@label}</div>
+    </div>
+    """
+  end
+
+  attr :label, :string, required: true
+  attr :class, :any, default: nil
+
+  def status_badge(assigns) do
+    ~H"""
+    <span class={["inline-flex items-center rounded-full px-2 py-1 text-xs font-bold", @class]}>
+      {@label}
+    </span>
+    """
+  end
+
+  attr :id, :string, default: nil
+  attr :icon, :string, required: true
+  attr :title, :string, required: true
+  slot :inner_block
+
+  def empty_state(assigns) do
+    ~H"""
+    <div id={@id} class="p-12 text-center rounded-lg bg-base-100 shadow-sm">
+      <div class="text-6xl mb-4">{@icon}</div>
+      <p class="text-base-content/60">{@title}</p>
+      <div :if={@inner_block != []} class="text-sm text-base-content/50 mt-2">
+        {render_slot(@inner_block)}
+      </div>
+    </div>
+    """
+  end
+
+  def format_datetime(nil), do: "Never"
+  def format_datetime(datetime), do: Calendar.strftime(datetime, "%b %d, %Y at %I:%M %p")
+
+  attr :id, :string, required: true
+  attr :query, :string, required: true
+  attr :results, :any, required: true
+  attr :selected, :any, default: nil
+  attr :search_event, :string, required: true
+  attr :select_event, :string, required: true
+  attr :clear_event, :string, required: true
+  attr :search_trigger, :atom, values: [:change, :keyup], default: :change
+  attr :placeholder, :string, default: "Search Discord members"
+  attr :label, :string, default: nil
+  attr :clear_label, :string, default: "Clear"
+  attr :show_results, :boolean, default: true
+  attr :show_empty, :boolean, default: false
+  attr :stream_results, :boolean, default: false
+  attr :result_id, :any, default: nil
+  attr :clear_id, :string, default: nil
+  attr :class, :string, default: nil
+  slot :selected_detail
+
+  def member_picker(assigns) do
+    ~H"""
+    <div id={@id} class={[@class, "relative"]}>
+      <form
+        :if={is_nil(@selected)}
+        id={"#{@id}-search-form"}
+        phx-change={@search_trigger == :change && @search_event}
+      >
+        <label :if={@label} for={"#{@id}-search"} class="label">{@label}</label>
+        <input
+          id={"#{@id}-search"}
+          type="search"
+          name="query"
+          value={@query}
+          placeholder={@placeholder}
+          class="input input-bordered w-full"
+          autocomplete="off"
+          phx-keyup={@search_trigger == :keyup && @search_event}
+          phx-debounce="200"
+        />
+        <div
+          :if={@stream_results || (@show_results && Enum.any?(@results))}
+          id={"#{@id}-results"}
+          phx-update={@stream_results && "stream"}
+          class={[
+            "absolute z-10 menu bg-base-100 rounded-box shadow-lg mt-1 w-full max-h-60 overflow-y-auto p-1",
+            !@show_results && "hidden"
+          ]}
+        >
+          <button
+            :for={entry <- @results}
+            id={member_result_id(entry, @result_id)}
+            type="button"
+            phx-click={@select_event}
+            phx-value-member_id={member_result(entry).discord_id}
+            class="flex items-center gap-3 p-3 text-left hover:bg-base-200 rounded-lg"
+          >
+            <img src={member_result(entry).avatar_url} alt="" class="size-9 rounded-full" />
+            <span class="min-w-0">
+              <span class="block font-medium truncate">{member_name(member_result(entry))}</span><span class="block text-xs opacity-60 truncate">@{member_result(entry).username}</span>
+            </span>
+          </button>
+        </div>
+        <div
+          :if={
+            @show_empty && @show_results && !Enum.any?(@results) &&
+              String.length(String.trim(@query)) >= 2
+          }
+          class="absolute z-10 bg-base-100 rounded-box shadow-lg mt-1 w-full p-3 text-center text-sm opacity-60"
+        >
+          No members found matching “{@query}”
+        </div>
+      </form>
+      <div :if={@selected} id={"selected-#{@id}"} class="flex items-center gap-3">
+        <img src={@selected.avatar_url} alt="" class="size-10 rounded-full" />
+        <div class="flex-1 min-w-0">
+          <div class="font-semibold truncate">{member_name(@selected)}</div>{render_slot(
+            @selected_detail,
+            @selected
+          )}
+        </div>
+        <button id={@clear_id} type="button" phx-click={@clear_event} class="btn btn-ghost btn-sm">
+          {@clear_label}
+        </button>
+      </div>
+    </div>
+    """
+  end
+
+  defp member_result({_dom_id, member}), do: member
+  defp member_result(member), do: member
+  defp member_result_id({dom_id, _member}, _result_id), do: dom_id
+  defp member_result_id(member, result_id) when is_function(result_id, 1), do: result_id.(member)
+  defp member_result_id(member, _result_id), do: "member-#{member.discord_id}"
+  defp member_name(member), do: member.display_name || member.username
 
   @doc """
   Renders a [Heroicon](https://heroicons.com).

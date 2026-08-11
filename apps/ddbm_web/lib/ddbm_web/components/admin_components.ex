@@ -143,100 +143,6 @@ defmodule DdbmWeb.AdminComponents do
     """
   end
 
-  attr :id, :string, required: true
-  attr :query, :string, required: true
-  attr :results, :any, required: true
-  attr :selected, :any, default: nil
-  attr :search_event, :string, required: true
-  attr :select_event, :string, required: true
-  attr :clear_event, :string, required: true
-  attr :search_trigger, :atom, values: [:change, :keyup], default: :change
-  attr :placeholder, :string, default: "Search Discord members"
-  attr :label, :string, default: nil
-  attr :clear_label, :string, default: "Clear"
-  attr :show_results, :boolean, default: true
-  attr :show_empty, :boolean, default: false
-  attr :stream_results, :boolean, default: false
-  attr :result_id, :any, default: nil
-  attr :clear_id, :string, default: nil
-  attr :class, :string, default: nil
-  slot :selected_detail
-
-  def member_picker(assigns) do
-    ~H"""
-    <div id={@id} class={[@class, "relative"]}>
-      <form
-        :if={is_nil(@selected)}
-        id={"#{@id}-search-form"}
-        phx-change={@search_trigger == :change && @search_event}
-      >
-        <label :if={@label} for={"#{@id}-search"} class="label">{@label}</label>
-        <input
-          id={"#{@id}-search"}
-          type="search"
-          name="query"
-          value={@query}
-          placeholder={@placeholder}
-          class="input input-bordered w-full"
-          autocomplete="off"
-          phx-keyup={@search_trigger == :keyup && @search_event}
-          phx-debounce="200"
-        />
-        <div
-          :if={@stream_results || (@show_results && Enum.any?(@results))}
-          id={"#{@id}-results"}
-          phx-update={@stream_results && "stream"}
-          class={[
-            "absolute z-10 menu bg-base-100 rounded-box shadow-lg mt-1 w-full max-h-60 overflow-y-auto p-1",
-            !@show_results && "hidden"
-          ]}
-        >
-          <button
-            :for={entry <- @results}
-            id={member_result_id(entry, @result_id)}
-            type="button"
-            phx-click={@select_event}
-            phx-value-member_id={member_from_entry(entry).discord_id}
-            class="flex items-center gap-3 p-3 text-left hover:bg-base-200 rounded-lg"
-          >
-            <img
-              src={member_from_entry(entry).avatar_url}
-              alt=""
-              class="size-9 rounded-full"
-            />
-            <span class="min-w-0">
-              <span class="block font-medium truncate">{member_name(member_from_entry(entry))}</span>
-              <span class="block text-xs opacity-60 truncate">
-                @{member_from_entry(entry).username}
-              </span>
-            </span>
-          </button>
-        </div>
-        <div
-          :if={
-            @show_empty && @show_results && !Enum.any?(@results) &&
-              String.length(String.trim(@query)) >= 2
-          }
-          class="absolute z-10 bg-base-100 rounded-box shadow-lg mt-1 w-full p-3 text-center text-sm opacity-60"
-        >
-          No members found matching “{@query}”
-        </div>
-      </form>
-
-      <div :if={@selected} id={"selected-#{@id}"} class="flex items-center gap-3">
-        <img src={@selected.avatar_url} alt="" class="size-10 rounded-full" />
-        <div class="flex-1 min-w-0">
-          <div class="font-semibold truncate">{member_name(@selected)}</div>
-          {render_slot(@selected_detail, @selected)}
-        </div>
-        <button id={@clear_id} type="button" phx-click={@clear_event} class="btn btn-ghost btn-sm">
-          {@clear_label}
-        </button>
-      </div>
-    </div>
-    """
-  end
-
   attr :label, :string, required: true
   attr :class, :any, default: nil
 
@@ -247,13 +153,4 @@ defmodule DdbmWeb.AdminComponents do
     </span>
     """
   end
-
-  defp member_from_entry({_dom_id, member}), do: member
-  defp member_from_entry(member), do: member
-
-  defp member_result_id({dom_id, _member}, _result_id), do: dom_id
-  defp member_result_id(member, result_id) when is_function(result_id, 1), do: result_id.(member)
-  defp member_result_id(member, _result_id), do: "member-#{member.discord_id}"
-
-  defp member_name(member), do: member.display_name || member.username
 end

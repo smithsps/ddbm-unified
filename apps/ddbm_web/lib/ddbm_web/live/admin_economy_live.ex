@@ -1,5 +1,6 @@
 defmodule DdbmWeb.AdminEconomyLive do
   use DdbmWeb, :live_view
+  import DdbmWeb.AdminComponents
 
   alias Ddbm.{Discord, Economy}
   alias DdbmWeb.AdminAccess
@@ -170,7 +171,7 @@ defmodule DdbmWeb.AdminEconomyLive do
   @impl true
   def render(assigns) do
     ~H"""
-    <Layouts.app flash={@flash} current_user={@current_user}>
+    <Layouts.app flash={@flash} current_user={@current_user} current_path={assigns[:current_path]}>
       <.admin_shell
         active={:economy}
         title="Coin Economy"

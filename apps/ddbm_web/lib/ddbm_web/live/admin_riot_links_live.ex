@@ -1,5 +1,6 @@
 defmodule DdbmWeb.AdminRiotLinksLive do
   use DdbmWeb, :live_view
+  import DdbmWeb.AdminComponents
 
   alias Ddbm.{Discord, Riot}
 
@@ -200,7 +201,7 @@ defmodule DdbmWeb.AdminRiotLinksLive do
   @impl true
   def render(assigns) do
     ~H"""
-    <Layouts.app flash={@flash} current_user={@current_user}>
+    <Layouts.app flash={@flash} current_user={@current_user} current_path={assigns[:current_path]}>
       <.admin_shell
         active={:riot_links}
         title="Riot Links"

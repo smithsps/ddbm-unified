@@ -32,7 +32,10 @@ defmodule DdbmWeb.UserAuth do
     socket = mount_current_user(socket, session)
 
     if socket.assigns.current_user do
-      {:cont, socket}
+      {:cont,
+       attach_hook(socket, :current_path, :handle_params, fn _params, url, socket ->
+         {:cont, assign(socket, :current_path, URI.parse(url).path)}
+       end)}
     else
       socket =
         socket

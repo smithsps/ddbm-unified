@@ -90,4 +90,8 @@ defmodule Ddbm.DiscordTest do
       assert Enum.map(results, & &1.username) == ["alice"]
     end
   end
+
+  test "display_name/2 uses a stable fallback when a member is unavailable" do
+    assert Discord.display_name("missing-user", @guild) == "User missing-user"
+  end
 end

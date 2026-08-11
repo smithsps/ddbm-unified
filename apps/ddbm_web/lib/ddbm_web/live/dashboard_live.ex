@@ -1,7 +1,7 @@
 defmodule DdbmWeb.DashboardLive do
   use DdbmWeb, :live_view
 
-  alias Ddbm.Tokens
+  alias Ddbm.{Discord, Tokens}
   alias Ddbm.Tokens.Token
   alias Ddbm.Economy
   import DdbmWeb.TokenComponents
@@ -34,6 +34,12 @@ defmodule DdbmWeb.DashboardLive do
         |> assign(:all_tokens, Token.all())
         |> assign(:coin_balance, Economy.balance(current_user.discord_id))
         |> assign(:daily_claimed, Economy.daily_claimed?(current_user.discord_id))
+        |> assign(:selected_token, List.first(Token.all()).id)
+        |> assign(:search_query, "")
+        |> assign(:search_results, [])
+        |> assign(:selected_user, nil)
+        |> assign(:showing_results, false)
+        |> load_rate_limits()
 
       {:ok, socket}
     else
@@ -61,10 +67,104 @@ defmodule DdbmWeb.DashboardLive do
     end
   end
 
+  def handle_event("select_token", %{"token" => token_id}, socket),
+    do: {:noreply, socket |> assign(:selected_token, token_id) |> load_rate_limits()}
+
+  def handle_event("search_users", %{"query" => query}, socket) do
+    guild_id = Application.get_env(:ddbm_discord, :guild_id)
+
+    results =
+      if String.length(query) >= 2 and guild_id,
+        do:
+          Discord.search_members(query, guild_id)
+          |> Enum.reject(&(&1.discord_id == socket.assigns.current_user.discord_id)),
+        else: []
+
+    {:noreply,
+     socket
+     |> assign(:search_query, query)
+     |> assign(:search_results, results)
+     |> assign(:showing_results, true)}
+  end
+
+  def handle_event("select_user", %{"member_id" => member_id}, socket) do
+    member =
+      Discord.get_member(member_id, Application.get_env(:ddbm_discord, :guild_id))
+      |> Discord.add_avatar_url()
+
+    {:noreply,
+     socket
+     |> assign(:selected_user, member)
+     |> assign(:search_query, member.display_name || member.username)
+     |> assign(:showing_results, false)}
+  end
+
+  def handle_event("clear_user", _params, socket),
+    do:
+      {:noreply,
+       socket
+       |> assign(:selected_user, nil)
+       |> assign(:search_query, "")
+       |> assign(:search_results, [])
+       |> assign(:showing_results, false)}
+
+  def handle_event("give_token", _params, %{assigns: %{selected_user: nil}} = socket),
+    do: {:noreply, put_flash(socket, :error, "Please select a user first.")}
+
+  def handle_event("give_token", _params, socket) do
+    case Tokens.give_token(
+           socket.assigns.current_user.discord_id,
+           socket.assigns.selected_user.discord_id,
+           socket.assigns.selected_token,
+           1
+         ) do
+      {:ok, _} ->
+        user_id = socket.assigns.current_user.discord_id
+
+        {:noreply,
+         socket
+         |> put_flash(
+           :info,
+           "Successfully gave 1 #{Token.get(socket.assigns.selected_token).name} to #{socket.assigns.selected_user.display_name || socket.assigns.selected_user.username}!"
+         )
+         |> assign(:selected_user, nil)
+         |> assign(:search_query, "")
+         |> assign(:search_results, [])
+         |> assign(:balances, Tokens.get_user_balances(user_id))
+         |> assign(
+           :recent_transactions,
+           Tokens.get_transactions_by_user(user_id) |> Enum.take(10)
+         )
+         |> load_rate_limits()}
+
+      {:error, {:daily_limit, _, limit}} ->
+        {:noreply,
+         put_flash(
+           socket,
+           :error,
+           "Daily limit reached! You can only give #{limit} #{Token.get(socket.assigns.selected_token).plural} per day."
+         )}
+
+      {:error, {:weekly_limit, _, limit}} ->
+        {:noreply,
+         put_flash(
+           socket,
+           :error,
+           "Weekly limit reached! You can only give #{limit} #{Token.get(socket.assigns.selected_token).plural} per week."
+         )}
+
+      {:error, :cannot_give_to_self} ->
+        {:noreply, put_flash(socket, :error, "You cannot give tokens to yourself.")}
+
+      {:error, _} ->
+        {:noreply, put_flash(socket, :error, "Failed to give token. Please try again.")}
+    end
+  end
+
   @impl true
   def render(assigns) do
     ~H"""
-    <Layouts.app flash={@flash} current_user={@current_user}>
+    <Layouts.app flash={@flash} current_user={@current_user} current_path={assigns[:current_path]}>
       <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
         <%!-- User Profile Card --%>
         <div class="mb-8 p-6 rounded-xl bg-base-100 shadow-sm">
@@ -78,6 +178,58 @@ defmodule DdbmWeb.DashboardLive do
                 Last login: {format_datetime(@current_user.last_login_at)}
               </p>
             </div>
+          </div>
+        </div>
+
+        <div id="give-token-section" class="card bg-base-100 shadow-sm mb-8">
+          <div class="card-body">
+            <h2 class="card-title">Give a token</h2>
+            <div class="flex gap-2">
+              <button
+                :for={token <- @all_tokens}
+                type="button"
+                phx-click="select_token"
+                phx-value-token={token.id}
+                class={["btn btn-sm", @selected_token == token.id && "btn-primary"]}
+              >
+                {token.icon} {token.name}
+              </button>
+            </div>
+            <div :if={@rate_limits}>
+              <.rate_limit_indicator
+                :if={@rate_limits.daily_limit}
+                token={@selected_token}
+                used={@rate_limits.daily_used}
+                limit={@rate_limits.daily_limit}
+              /><.rate_limit_indicator
+                :if={@rate_limits.weekly_limit}
+                token={@selected_token}
+                used={@rate_limits.weekly_used}
+                limit={@rate_limits.weekly_limit}
+                period="weekly"
+              />
+            </div>
+            <.member_picker
+              id="give-member"
+              query={@search_query}
+              results={@search_results}
+              selected={@selected_user}
+              search_event="search_users"
+              select_event="select_user"
+              clear_event="clear_user"
+              placeholder="Search by username..."
+              show_results={@showing_results}
+              show_empty
+            />
+            <button
+              id="give-token-button"
+              type="button"
+              phx-click="give_token"
+              disabled={!@selected_user || !@rate_limits.can_give}
+              class={["btn", @selected_user && @rate_limits.can_give && "btn-primary"]}
+            >
+              Give {Token.get(@selected_token).name}
+            </button>
           </div>
         </div>
 
@@ -132,13 +284,9 @@ defmodule DdbmWeb.DashboardLive do
           </div>
 
           <%= if @recent_transactions == [] do %>
-            <div class="p-12 text-center rounded-lg bg-base-100 shadow-sm">
-              <div class="text-6xl mb-4">🎁</div>
-              <p class="text-base-content/60 mb-2">No transactions yet</p>
-              <p class="text-sm text-base-content/50">
-                Start giving or receiving tokens to see activity here!
-              </p>
-            </div>
+            <.empty_state icon="🎁" title="No transactions yet">
+              Start giving or receiving tokens to see activity here!
+            </.empty_state>
           <% else %>
             <div class="space-y-3">
               <.transaction_row
@@ -154,9 +302,14 @@ defmodule DdbmWeb.DashboardLive do
     """
   end
 
-  defp format_datetime(nil), do: "Never"
-
-  defp format_datetime(datetime) do
-    Calendar.strftime(datetime, "%b %d, %Y at %I:%M %p")
-  end
+  defp load_rate_limits(socket),
+    do:
+      assign(
+        socket,
+        :rate_limits,
+        Tokens.get_rate_limit_status(
+          socket.assigns.current_user.discord_id,
+          socket.assigns.selected_token
+        )
+      )
 end

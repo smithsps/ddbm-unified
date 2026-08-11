@@ -11,10 +11,6 @@ defmodule DdbmWeb.Router do
     plug DdbmWeb.Plugs.LoadCurrentUser
   end
 
-  pipeline :api do
-    plug :accepts, ["json"]
-  end
-
   pipeline :require_auth do
     plug DdbmWeb.Plugs.RequireAuth
   end
@@ -47,9 +43,8 @@ defmodule DdbmWeb.Router do
     live_session :authenticated,
       on_mount: [{DdbmWeb.UserAuth, :require_authenticated_user}] do
       live "/dashboard", DashboardLive, :index
-      live "/tokens/leaderboard", LeaderboardLive, :index
-      live "/tokens/log", LogLive, :index
-      live "/tokens/give", GiveLive, :index
+      live "/tokens/leaderboard", TokensLive, :leaderboard
+      live "/tokens/log", TokensLive, :log
       live "/betting", BettingLive, :index
     end
 
@@ -65,11 +60,6 @@ defmodule DdbmWeb.Router do
       live "/admin/role-menus", AdminRoleMenusLive, :index
     end
   end
-
-  # Other scopes may use custom stacks.
-  # scope "/api", DdbmWeb do
-  #   pipe_through :api
-  # end
 
   # Enable LiveDashboard in development
   if Application.compile_env(:ddbm_web, :dev_routes) do

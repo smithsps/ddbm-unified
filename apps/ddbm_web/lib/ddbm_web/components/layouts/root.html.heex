@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en" data-theme="sunset">
+<html lang="en">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -12,29 +12,21 @@
     </script>
     <script>
       (() => {
-        // Map generic theme names to daisyUI themes
-        const themeMap = {
-          "light": "nord",
-          "dark": "sunset",
-          "system": "sunset" // default to dark
+        const resolveTheme = (pref) => {
+          if (pref === "light") return "nord";
+          if (pref === "dark") return "sunset";
+          return window.matchMedia("(prefers-color-scheme: dark)").matches ? "sunset" : "nord";
         };
-
-        const setTheme = (theme) => {
-          if (theme === "system") {
-            localStorage.removeItem("phx:theme");
-            document.documentElement.setAttribute("data-theme", themeMap.system);
-          } else {
-            localStorage.setItem("phx:theme", theme);
-            const mappedTheme = themeMap[theme] || theme;
-            document.documentElement.setAttribute("data-theme", mappedTheme);
-          }
+        const setTheme = (pref) => {
+          const theme = pref || "system";
+          if (theme === "system") localStorage.removeItem("phx:theme");
+          else localStorage.setItem("phx:theme", theme);
+          document.documentElement.setAttribute("data-theme", resolveTheme(theme));
         };
-
-        if (!document.documentElement.hasAttribute("data-theme")) {
-          const savedTheme = localStorage.getItem("phx:theme") || "system";
-          setTheme(savedTheme);
-        }
-
+        setTheme(localStorage.getItem("phx:theme") || "system");
+        window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => {
+          if (!localStorage.getItem("phx:theme")) setTheme("system");
+        });
         window.addEventListener("storage", (e) => e.key === "phx:theme" && setTheme(e.newValue || "system"));
         window.addEventListener("phx:set-theme", (e) => setTheme(e.target.dataset.phxTheme));
       })();

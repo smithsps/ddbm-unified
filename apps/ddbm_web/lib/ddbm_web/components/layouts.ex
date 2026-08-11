@@ -27,6 +27,7 @@ defmodule DdbmWeb.Layouts do
   """
   attr :flash, :map, required: true, doc: "the map of flash messages"
   attr :current_user, :map, default: nil, doc: "the current authenticated user"
+  attr :current_path, :string, default: nil
 
   attr :current_scope, :map,
     default: nil,
@@ -35,6 +36,13 @@ defmodule DdbmWeb.Layouts do
   slot :inner_block, required: true
 
   def app(assigns) do
+    assigns =
+      assign(
+        assigns,
+        :admin?,
+        assigns.current_user && DdbmWeb.AdminAccess.admin?(assigns.current_user)
+      )
+
     ~H"""
     <%= if assigns[:current_user] do %>
       <header class="sticky top-0 z-50 bg-base-100/95 backdrop-blur-sm shadow-sm">
@@ -52,20 +60,51 @@ defmodule DdbmWeb.Layouts do
 
               <%!-- Navigation Links (Desktop) --%>
               <div class="hidden md:flex items-center gap-1">
-                <.nav_link navigate="/dashboard" icon="hero-home">Dashboard</.nav_link>
-                <.nav_link navigate="/tokens/leaderboard" icon="hero-trophy">Leaderboard</.nav_link>
-                <.nav_link navigate="/tokens/log" icon="hero-list-bullet">Log</.nav_link>
-                <.nav_link navigate="/tokens/give" icon="hero-gift">Give</.nav_link>
-                <.nav_link navigate="/betting" icon="hero-banknotes">Betting</.nav_link>
-                <.nav_link navigate="/admin" icon="hero-chart-bar">Admin</.nav_link>
+                <.nav_link
+                  id="nav-dashboard"
+                  navigate="/dashboard"
+                  active={@current_path == "/dashboard"}
+                  icon="hero-home"
+                >
+                  Dashboard
+                </.nav_link>
+                <.nav_link
+                  id="nav-tokens"
+                  navigate="/tokens/leaderboard"
+                  active={String.starts_with?(@current_path || "", "/tokens")}
+                  icon="hero-trophy"
+                >
+                  Tokens
+                </.nav_link>
+                <.nav_link
+                  id="nav-betting"
+                  navigate="/betting"
+                  active={@current_path == "/betting"}
+                  icon="hero-banknotes"
+                >
+                  Betting
+                </.nav_link>
+                <.nav_link
+                  :if={@admin?}
+                  id="nav-admin"
+                  navigate="/admin"
+                  active={String.starts_with?(@current_path || "", "/admin")}
+                  icon="hero-chart-bar"
+                >
+                  Admin
+                </.nav_link>
               </div>
             </div>
 
             <%!-- Right Side --%>
             <div class="flex items-center gap-4">
               <%!-- User Menu --%>
-              <div class="relative group">
-                <button class="flex items-center gap-2 px-3 py-2 rounded-lg bg-base-100 hover:bg-base-200 transition-colors">
+              <div class="dropdown dropdown-end">
+                <button
+                  id="user-menu-button"
+                  tabindex="0"
+                  class="flex items-center gap-2 px-3 py-2 rounded-lg bg-base-100 hover:bg-base-200 transition-colors"
+                >
                   <.user_avatar user={@current_user} size="sm" />
                   <span class="hidden sm:block text-sm font-medium text-base-content">
                     {@current_user.discord_username}
@@ -74,7 +113,10 @@ defmodule DdbmWeb.Layouts do
                 </button>
 
                 <%!-- Dropdown Menu --%>
-                <div class="absolute right-0 mt-2 w-56 rounded-lg bg-base-100 shadow-xl opacity-0 invisible group-hover:opacity-100 group-hover:visible transition-all">
+                <div
+                  tabindex="0"
+                  class="dropdown-content z-10 mt-2 w-56 rounded-lg bg-base-100 shadow-xl"
+                >
                   <div class="p-3">
                     <div class="mb-3">
                       <.theme_toggle />
@@ -83,6 +125,7 @@ defmodule DdbmWeb.Layouts do
                     <.link
                       href="/logout"
                       method="delete"
+                      id="logout-link"
                       class="flex items-center gap-2 px-4 py-2 text-sm text-base-content/80 hover:bg-base-300 rounded-lg transition-colors"
                     >
                       <.icon name="hero-arrow-right-on-rectangle" class="w-4 h-4" /> Logout
@@ -96,11 +139,31 @@ defmodule DdbmWeb.Layouts do
           <%!-- Mobile Navigation --%>
           <div class="md:hidden pt-3 pb-3">
             <div class="flex flex-col gap-1">
-              <.nav_link navigate="/dashboard" icon="hero-home">Dashboard</.nav_link>
-              <.nav_link navigate="/tokens/leaderboard" icon="hero-trophy">Leaderboard</.nav_link>
-              <.nav_link navigate="/tokens/log" icon="hero-list-bullet">Log</.nav_link>
-              <.nav_link navigate="/tokens/give" icon="hero-gift">Give</.nav_link>
-              <.nav_link navigate="/admin" icon="hero-chart-bar">Admin</.nav_link>
+              <.nav_link navigate="/dashboard" active={@current_path == "/dashboard"} icon="hero-home">
+                Dashboard
+              </.nav_link>
+              <.nav_link
+                navigate="/tokens/leaderboard"
+                active={String.starts_with?(@current_path || "", "/tokens")}
+                icon="hero-trophy"
+              >
+                Tokens
+              </.nav_link>
+              <.nav_link
+                navigate="/betting"
+                active={@current_path == "/betting"}
+                icon="hero-banknotes"
+              >
+                Betting
+              </.nav_link>
+              <.nav_link
+                :if={@admin?}
+                navigate="/admin"
+                active={String.starts_with?(@current_path || "", "/admin")}
+                icon="hero-chart-bar"
+              >
+                Admin
+              </.nav_link>
             </div>
           </div>
         </nav>
@@ -119,14 +182,21 @@ defmodule DdbmWeb.Layouts do
   Navigation link component.
   """
   attr :navigate, :string, required: true
+  attr :id, :string, default: nil
+  attr :active, :boolean, default: false
   attr :icon, :string, default: nil
   slot :inner_block, required: true
 
   def nav_link(assigns) do
     ~H"""
     <.link
+      id={@id}
       navigate={@navigate}
-      class="flex items-center gap-2 px-3 py-2 text-sm font-medium text-base-content/80 hover:text-base-content hover:bg-base-300/50 rounded-lg transition-colors"
+      class={[
+        "flex items-center gap-2 px-3 py-2 text-sm font-medium rounded-lg transition-colors",
+        @active && "bg-primary text-primary-content shadow-md",
+        !@active && "text-base-content/80 hover:text-base-content hover:bg-base-300/50"
+      ]}
     >
       <.icon :if={@icon} name={@icon} class="w-4 h-4" />
       {render_slot(@inner_block)}
@@ -179,7 +249,7 @@ defmodule DdbmWeb.Layouts do
   end
 
   @doc """
-  Shows the flash group wfith standard titles and content.
+  Shows the flash group with standard titles and content.
 
   ## Examples
 

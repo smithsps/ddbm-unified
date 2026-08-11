@@ -1,5 +1,6 @@
 defmodule DdbmWeb.AdminBettingLive do
   use DdbmWeb, :live_view
+  import DdbmWeb.AdminComponents
 
   alias Ddbm.{Betting, Discord}
   alias DdbmWeb.AdminAccess
@@ -144,7 +145,7 @@ defmodule DdbmWeb.AdminBettingLive do
 
   defp sum(bets), do: bets |> Enum.map(& &1.amount) |> Enum.sum()
 
-  defp display_name(id, guild_id), do: Discord.get_display_name(id, guild_id) || "User #{id}"
+  defp display_name(id, guild_id), do: Discord.display_name(id, guild_id)
 
   defp status(match) do
     cond do
@@ -220,7 +221,7 @@ defmodule DdbmWeb.AdminBettingLive do
   @impl true
   def render(assigns) do
     ~H"""
-    <Layouts.app flash={@flash} current_user={@current_user}>
+    <Layouts.app flash={@flash} current_user={@current_user} current_path={assigns[:current_path]}>
       <.admin_shell
         active={:betting}
         title="Betting"

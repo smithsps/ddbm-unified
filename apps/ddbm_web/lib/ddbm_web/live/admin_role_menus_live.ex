@@ -1,5 +1,6 @@
 defmodule DdbmWeb.AdminRoleMenusLive do
   use DdbmWeb, :live_view
+  import DdbmWeb.AdminComponents
 
   alias Ddbm.RoleMenus
   alias DdbmWeb.AdminAccess
@@ -112,7 +113,7 @@ defmodule DdbmWeb.AdminRoleMenusLive do
   @impl true
   def render(assigns) do
     ~H"""
-    <Layouts.app flash={@flash} current_user={@current_user}>
+    <Layouts.app flash={@flash} current_user={@current_user} current_path={assigns[:current_path]}>
       <.admin_shell
         active={:role_menus}
         title="Role Menus"
