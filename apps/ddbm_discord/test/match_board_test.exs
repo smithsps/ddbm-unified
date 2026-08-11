@@ -106,6 +106,35 @@ defmodule DdbmDiscord.MatchBoardTest do
     refute_receive {:create_message, _, _}, 200
   end
 
+  test "continues rendering later matches after one render raises" do
+    {:ok, calls} = Agent.start_link(fn -> [:raise, :ok] end)
+    test_pid = self()
+
+    stub(DiscordApiMock, :create_message, fn channel_id, opts ->
+      case Agent.get_and_update(calls, fn [result | rest] -> {result, rest} end) do
+        :raise ->
+          send(test_pid, :first_create_attempted)
+          raise "boom"
+
+        :ok ->
+          send(test_pid, {:create_message, channel_id, opts})
+          {:ok, %{id: @message_id}}
+      end
+    end)
+
+    {:ok, _first_match} =
+      Betting.open_match(%{guild_id: "42", title: "broken render", created_by: "801"})
+
+    assert_receive :first_create_attempted, 2_000
+    assert Process.alive?(Process.whereis(MatchBoard))
+
+    {:ok, _second_match} =
+      Betting.open_match(%{guild_id: "42", title: "healthy render", created_by: "801"})
+
+    assert_receive {:create_message, @channel_id, _opts}, 2_000
+    assert Process.alive?(Process.whereis(MatchBoard))
+  end
+
   defp wait_until(fun, timeout \\ 2_000) do
     wait_until_deadline(fun, System.monotonic_time(:millisecond) + timeout)
   end

@@ -90,6 +90,33 @@ defmodule DdbmDiscord.RoleMenuTest do
       assert description =~ "<@&222>"
       assert_launcher(opts[:components], menu.id)
     end
+
+    test "continues rendering later menus after one render raises" do
+      {:ok, calls} = Agent.start_link(fn -> [:raise, :ok] end)
+      test_pid = self()
+
+      stub(DiscordApiMock, :create_message, fn channel_id, opts ->
+        case Agent.get_and_update(calls, fn [result | rest] -> {result, rest} end) do
+          :raise ->
+            send(test_pid, :first_create_attempted)
+            raise "boom"
+
+          :ok ->
+            send(test_pid, {:create_message, channel_id, opts})
+            {:ok, %{id: @message_id}}
+        end
+      end)
+
+      _first_menu = create_menu()
+
+      assert_receive :first_create_attempted, 2_000
+      assert Process.alive?(Process.whereis(RoleMenuBoard))
+
+      _second_menu = create_menu()
+
+      assert_receive {:create_message, 555, _opts}, 2_000
+      assert Process.alive?(Process.whereis(RoleMenuBoard))
+    end
   end
 
   describe "RoleMenuBoard startup reconciliation" do

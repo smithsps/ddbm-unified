@@ -44,6 +44,10 @@ defmodule DdbmDiscord.RoleMenuBoard do
     end
 
     {:noreply, state}
+  rescue
+    error ->
+      Logger.error("RoleMenuBoard: menu #{menu_id} render failed: #{Exception.message(error)}")
+      {:noreply, state}
   end
 
   def handle_info(_msg, state), do: {:noreply, state}

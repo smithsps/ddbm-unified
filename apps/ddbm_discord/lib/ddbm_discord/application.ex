@@ -10,6 +10,7 @@ defmodule DdbmDiscord.Application do
         IO.puts("\n==> Starting Discord bot...")
 
         [
+          {Task.Supervisor, name: DdbmDiscord.TaskSupervisor},
           DdbmDiscord.RolePanelTracker,
           DdbmDiscord.Consumer,
           DdbmDiscord.CommandSyncer,

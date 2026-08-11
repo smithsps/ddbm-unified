@@ -2,6 +2,7 @@ defmodule DdbmDiscord.ChampionEmojis do
   @moduledoc "Resolves champion icons to lazily-created Discord application emojis."
 
   alias Ddbm.Riot.Champions
+  alias DdbmDiscord.BoundedCall
   alias Nostrum.Api
 
   @cache_key {__MODULE__, :cache}
@@ -84,7 +85,7 @@ defmodule DdbmDiscord.ChampionEmojis do
 
   defp maybe_load(cache, app_id, now) do
     if now >= cache.retry_at do
-      case Api.request(:get, route(app_id)) do
+      case BoundedCall.run(fn -> Api.request(:get, route(app_id)) end, label: "list_emojis") do
         {:ok, body} -> store_listing(cache, app_id, body, now)
         _ -> store_failure(cache, now)
       end
@@ -127,10 +128,15 @@ defmodule DdbmDiscord.ChampionEmojis do
     with icon_url when is_binary(icon_url) <- Champions.icon_url(champion_id),
          {:ok, %{status: 200, body: image}} <- Req.get(url: icon_url, retry: false),
          {:ok, body} <-
-           Api.request(:post, route(app_id), %{
-             "name" => name,
-             "image" => "data:image/png;base64,#{Base.encode64(image)}"
-           }),
+           BoundedCall.run(
+             fn ->
+               Api.request(:post, route(app_id), %{
+                 "name" => name,
+                 "image" => "data:image/png;base64,#{Base.encode64(image)}"
+               })
+             end,
+             label: "create_emoji"
+           ),
          {:ok, emoji} <- decode(body),
          id when not is_nil(id) <- Map.get(emoji, "id") do
       updated = put_in(cache, [:emojis, name], id)
@@ -160,10 +166,15 @@ defmodule DdbmDiscord.ChampionEmojis do
 
     with {:ok, image} <- File.read(image_path),
          {:ok, body} <-
-           Api.request(:post, route(app_id), %{
-             "name" => name,
-             "image" => "data:image/png;base64,#{Base.encode64(image)}"
-           }),
+           BoundedCall.run(
+             fn ->
+               Api.request(:post, route(app_id), %{
+                 "name" => name,
+                 "image" => "data:image/png;base64,#{Base.encode64(image)}"
+               })
+             end,
+             label: "create_league_logo"
+           ),
          {:ok, emoji} <- decode(body),
          id when not is_nil(id) <- Map.get(emoji, "id") do
       updated = put_in(cache, [:emojis, name], id)

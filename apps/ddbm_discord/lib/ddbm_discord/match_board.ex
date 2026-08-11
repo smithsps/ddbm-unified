@@ -56,6 +56,10 @@ defmodule DdbmDiscord.MatchBoard do
       end
 
     {:noreply, state}
+  rescue
+    error ->
+      Logger.error("MatchBoard: match #{match_id} render failed: #{Exception.message(error)}")
+      {:noreply, state}
   end
 
   @impl true
