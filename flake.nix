@@ -162,6 +162,9 @@
                 "DATABASE_PATH=/data/ddbm.db"
                 "RELEASE_TMP=/tmp/ddbm"
               ];
+              Labels = {
+                "org.opencontainers.image.revision" = self.rev or self.dirtyRev or "unknown";
+              };
             };
           };
       }
