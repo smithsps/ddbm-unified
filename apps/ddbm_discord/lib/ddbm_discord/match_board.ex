@@ -20,7 +20,7 @@ defmodule DdbmDiscord.MatchBoard do
   require Logger
 
   alias Ddbm.{Betting, BettingNotifications}
-  alias DdbmDiscord.{DiscordApi, MatchEmbed, MessageUpsert, NotificationRole}
+  alias DdbmDiscord.{DiscordApi, MarketMessage, MessageUpsert, NotificationRole}
 
   @reconcile_interval :timer.minutes(1)
 
@@ -135,9 +135,15 @@ defmodule DdbmDiscord.MatchBoard do
   end
 
   defp upsert_message(channel_id, match) do
-    embed = MatchEmbed.embed(match)
-    components = MatchEmbed.components(match)
-    options = market_message_options(match, embed, components)
+    mention = if match.discord_message_id, do: nil, else: notification_mention(match)
+    options = MarketMessage.message_options(match, mention)
+
+    options =
+      if match.discord_message_id do
+        Keyword.merge(options, content: nil, embeds: [])
+      else
+        options
+      end
 
     case MessageUpsert.upsert(channel_id, match.discord_message_id, options) do
       {:created, message} ->
@@ -232,17 +238,8 @@ defmodule DdbmDiscord.MatchBoard do
     end)
   end
 
-  defp market_message_options(match, embed, components) do
-    base = [embeds: [embed], components: components]
-
-    case notification_mention(match) do
-      nil -> base
-      mention -> Keyword.merge(base, content: mention, allowed_mentions: %{parse: ["roles"]})
-    end
-  end
-
-  # Content is only supplied on initial creation. Discord edits therefore never
-  # generate another role notification even though the original mention stays visible.
+  # The mention line is only included on initial creation (edits pass mention: nil
+  # and empty allowed_mentions), so Discord never re-notifies on later edits.
   defp notification_mention(%{discord_message_id: nil, state: "open"} = match) do
     if DateTime.diff(match.locks_at, DateTime.utc_now(), :second) >= 60 and
          BettingNotifications.active?(match.guild_id) do

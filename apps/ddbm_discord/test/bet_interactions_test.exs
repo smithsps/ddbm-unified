@@ -12,7 +12,7 @@ defmodule DdbmDiscord.BetInteractionsTest do
   alias Ddbm.Economy
   alias DdbmDiscord.Consumer
   alias DdbmDiscord.Commands.Bet, as: BetCommand
-  alias DdbmDiscord.MatchEmbed
+  alias DdbmDiscord.MarketMessage
 
   @creator "900000001"
   @bettor 900_000_002
@@ -38,7 +38,7 @@ defmodule DdbmDiscord.BetInteractionsTest do
       modal_interaction(
         "betmodal:#{match.id}:#{side}",
         user_id,
-        MatchEmbed.amount_input_id(),
+        MarketMessage.amount_input_id(),
         value
       )
 
@@ -306,7 +306,7 @@ defmodule DdbmDiscord.BetInteractionsTest do
       expect_ephemeral_reply(fn content -> assert content =~ "doesn't exist" end)
 
       interaction =
-        modal_interaction("betmodal:999999:win", @bettor, MatchEmbed.amount_input_id(), "100")
+        modal_interaction("betmodal:999999:win", @bettor, MarketMessage.amount_input_id(), "100")
 
       Consumer.handle_event({:INTERACTION_CREATE, interaction, nil})
     end

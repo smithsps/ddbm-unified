@@ -59,25 +59,26 @@ defmodule DdbmDiscord.MatchBoardTest do
       })
 
     assert_receive {:create_message, @channel_id, opts}, 2_000
-    assert [embed] = opts[:embeds]
-    assert embed.footer.text =~ "Market ##{match.id}"
-    assert [_bet_buttons_row, _alert_buttons_row] = opts[:components]
+    assert opts[:flags] == 32_768
+    assert [_container] = opts[:components]
 
     # The posted message id must be stored so later changes edit in place.
     wait_until(fn -> Betting.get_match(match.id).discord_message_id == "#{@message_id}" end)
 
     {:ok, _bet} = Betting.place_bet(match, "802", "win", 100)
     assert_receive {:edit_message, @channel_id, @message_id, edit_opts}, 2_000
-    assert [embed] = edit_opts[:embeds]
-    assert Enum.any?(embed.fields, fn field -> field.name =~ "Simon · 100 🪙" end)
+    assert edit_opts[:content] == nil
+    assert edit_opts[:embeds] == []
+    assert "**Simon · 100 🪙**\n802 · 100" in contents(edit_opts[:components])
 
     {:ok, :resolved, _} = Betting.resolve_match(Betting.get_match(match.id), "win", "801")
 
     assert_receive {:edit_message, @channel_id, @message_id, resolved_opts}, 2_000
-    assert [resolved_embed] = resolved_opts[:embeds]
-    assert resolved_opts[:components] == []
-    assert resolved_embed.description =~ "🏁 Simon takes it"
-    assert resolved_embed.fields |> List.first() |> Map.fetch!(:name) == "Payouts"
+    assert resolved_opts[:content] == nil
+    assert resolved_opts[:embeds] == []
+    assert Enum.any?(contents(resolved_opts[:components]), &String.starts_with?(&1, "**Payouts**"))
+    assert Enum.any?(contents(resolved_opts[:components]), &String.contains?(&1, "🏁 Simon takes it"))
+    assert buttons(resolved_opts[:components]) == []
 
     # One-sided pile-on: 802 gets stake (100) + capped winnings (100) back.
     assert_receive {:create_message, @channel_id, results_opts}, 2_000
@@ -121,5 +122,29 @@ defmodule DdbmDiscord.MatchBoardTest do
         Process.sleep(20)
         wait_until_deadline(fun, deadline)
     end
+  end
+
+  defp contents(components) do
+    Enum.flat_map(components, fn
+      %{type: 10, content: content} -> [content]
+      %{components: children} when is_list(children) -> contents(children)
+      _component -> []
+    end)
+  end
+
+  defp buttons(components) do
+    Enum.flat_map(components, fn
+      %{type: 2} = button ->
+        [button]
+
+      %{accessory: %{type: 2} = button} = component ->
+        [button | buttons(Map.get(component, :components) || [])]
+
+      %{components: children} when is_list(children) ->
+        buttons(children)
+
+      _component ->
+        []
+    end)
   end
 end

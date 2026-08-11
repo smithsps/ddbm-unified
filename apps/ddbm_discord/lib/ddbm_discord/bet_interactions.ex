@@ -12,7 +12,7 @@ defmodule DdbmDiscord.BetInteractions do
   alias Ddbm.{Betting, BettingNotifications, Economy}
   alias DdbmDiscord.Commands.Bet
   alias DdbmDiscord.BetBuilder
-  alias DdbmDiscord.MatchEmbed
+  alias DdbmDiscord.MarketMessage
   alias DdbmDiscord.NotificationRole
   alias DdbmDiscord.Helpers.Interaction, as: Helper
 
@@ -71,7 +71,7 @@ defmodule DdbmDiscord.BetInteractions do
           Helper.reply_ephemeral(interaction, Bet.error_message(:locked))
 
         true ->
-          case MatchEmbed.counterbet(match, kind) do
+          case MarketMessage.counterbet(match, kind) do
             :balanced ->
               Helper.reply_ephemeral(
                 interaction,
@@ -204,7 +204,7 @@ defmodule DdbmDiscord.BetInteractions do
   defp extract_amount(interaction) do
     (interaction.data.components || [])
     |> Enum.flat_map(fn row -> row.components || [] end)
-    |> Enum.find(fn component -> component.custom_id == MatchEmbed.amount_input_id() end)
+    |> Enum.find(fn component -> component.custom_id == MarketMessage.amount_input_id() end)
     |> case do
       %{value: value} -> value
       _ -> nil
@@ -272,7 +272,7 @@ defmodule DdbmDiscord.BetInteractions do
          balance,
          existing_bet
        ) do
-    Helper.respond(interaction, MatchEmbed.amount_modal(match, side, balance, existing_bet))
+    Helper.respond(interaction, MarketMessage.amount_modal(match, side, balance, existing_bet))
   end
 
   defp handle_builder_action(
