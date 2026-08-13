@@ -152,6 +152,24 @@ defmodule DdbmDiscord.MarketMessageTest do
       assert description =~ "🟢 Betting open — closes"
     end
 
+    test "lays out three or more subjects as a two-column grid" do
+      options =
+        MarketMessage.message_options(
+          match(
+            subjects: [
+              %MatchSubject{discord_user_id: "alice"},
+              %MatchSubject{discord_user_id: "bo"},
+              %MatchSubject{discord_user_id: "carol"}
+            ]
+          )
+        )
+
+      [description] =
+        Enum.filter(contents(options[:components]), &String.contains?(&1, "**Playing:**"))
+
+      assert description =~ "**Playing:**\nalice    bo\ncarol"
+    end
+
     test "shows payouts and refunds without interactive buttons" do
       resolved =
         MarketMessage.message_options(

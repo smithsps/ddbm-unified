@@ -26,6 +26,7 @@ defmodule DdbmDiscord.MarketMessage do
   @blurple 0x5865F2
   @red 0xE74C3C
   @max_visible_bettors 12
+  @emoji_mention_regex ~r/<a?:[^:]+:\d+>/
 
   @amount_input_id "amount"
 
@@ -272,7 +273,7 @@ defmodule DdbmDiscord.MarketMessage do
           "**Playing:** #{subject}"
 
         subjects ->
-          "**Playing:** #{Enum.join(subjects, " & ")}"
+          "**Playing:**\n" <> subject_grid(subjects)
       end
 
     instruction =
@@ -369,6 +370,33 @@ defmodule DdbmDiscord.MarketMessage do
   defp subject_lines(%Match{} = match) do
     Betting.subject_discord_ids(match)
     |> Enum.map(&display_name(&1, match.guild_id))
+  end
+
+  # Lays subjects out two-per-line. The left column is padded to a
+  # consistent visual width so the right column starts at a roughly
+  # consistent spot despite Discord's proportional font.
+  defp subject_grid(subjects) do
+    pairs = Enum.chunk_every(subjects, 2)
+    left_width = pairs |> Enum.map(fn [left | _] -> visual_width(left) end) |> Enum.max()
+
+    Enum.map_join(pairs, "\n", fn
+      [a, b] -> pad_entry(a, left_width) <> b
+      [a] -> a
+    end)
+  end
+
+  defp pad_entry(text, width) do
+    gap = width - visual_width(text) + 4
+    text <> String.duplicate(" ", gap)
+  end
+
+  # Custom emoji mentions render as a single glyph regardless of their raw
+  # `<:name:id>` string length, so they're weighted as a fixed 2 characters
+  # rather than counted at their literal length.
+  defp visual_width(text) do
+    text
+    |> String.replace(@emoji_mention_regex, "XX")
+    |> String.length()
   end
 
   defp thumbnail_for(%Match{subjects: [subject]}) do
