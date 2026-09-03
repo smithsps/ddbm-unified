@@ -43,6 +43,10 @@ if discord_token = env["DISCORD_TOKEN"] || System.get_env("DISCORD_TOKEN") do
     config :ddbm_discord, bot_channel_id: String.to_integer(bot_channel_id)
   end
 
+  if ops_channel = env["DISCORD_OPS_CHANNEL"] || System.get_env("DISCORD_OPS_CHANNEL") do
+    config :ddbm_discord, ops_channel_id: String.to_integer(ops_channel)
+  end
+
   # Dedicated betting channel: all betting traffic (match embeds, results,
   # notices) goes here. Falls back to bot_channel_id when unset (read-time
   # fallback in DdbmDiscord.MatchBoard).

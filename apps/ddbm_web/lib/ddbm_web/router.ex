@@ -11,6 +11,17 @@ defmodule DdbmWeb.Router do
     plug DdbmWeb.Plugs.LoadCurrentUser
   end
 
+  pipeline :health do
+    plug :accepts, ["json"]
+  end
+
+  scope "/", DdbmWeb do
+    pipe_through :health
+
+    get "/healthz", HealthController, :healthz
+    get "/health", HealthController, :health
+  end
+
   pipeline :require_auth do
     plug DdbmWeb.Plugs.RequireAuth
   end

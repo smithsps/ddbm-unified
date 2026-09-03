@@ -8,10 +8,16 @@ defmodule Ddbm.Workers.MatchLockWorker do
   this only performs the visual state transition.
   """
 
-  use Oban.Worker, queue: :betting, max_attempts: 3
+  use Oban.Worker,
+    queue: :betting,
+    max_attempts: 3,
+    unique: [period: 90, states: [:available, :scheduled, :executing]]
 
   require Logger
   alias Ddbm.Betting
+
+  @impl Oban.Worker
+  def timeout(_job), do: :timer.minutes(2)
 
   @impl Oban.Worker
   def perform(%Oban.Job{}) do

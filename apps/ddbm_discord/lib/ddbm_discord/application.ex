@@ -11,6 +11,7 @@ defmodule DdbmDiscord.Application do
 
         [
           {Task.Supervisor, name: DdbmDiscord.TaskSupervisor},
+          DdbmDiscord.HealthAlerter,
           DdbmDiscord.RolePanelTracker,
           DdbmDiscord.Consumer,
           DdbmDiscord.CommandSyncer,

@@ -12,6 +12,7 @@ defmodule DdbmDiscord.Consumer do
 
   @impl true
   def handle_event({:READY, data, _ws_state}) do
+    Ddbm.Health.mark_gateway_event()
     Logger.info("Discord bot connected as #{data.user.username}")
 
     # Close any stream sessions left open by a previous run (bot restart, or a
@@ -28,6 +29,7 @@ defmodule DdbmDiscord.Consumer do
 
   @impl true
   def handle_event({:INTERACTION_CREATE, interaction, _ws_state}) do
+    Ddbm.Health.mark_gateway_event()
     # Cache the user who triggered the interaction
     cache_interaction_user(interaction)
 
@@ -36,24 +38,28 @@ defmodule DdbmDiscord.Consumer do
 
   @impl true
   def handle_event({:GUILD_MEMBER_UPDATE, {guild_id, _old_member, new_member}, _ws_state}) do
+    Ddbm.Health.mark_gateway_event()
     # Cache member updates in real-time (username, avatar, nickname changes)
     cache_member_update(guild_id, new_member)
   end
 
   @impl true
   def handle_event({:PRESENCE_UPDATE, {guild_id, _old_presence, new_presence}, _ws_state}) do
+    Ddbm.Health.mark_gateway_event()
     # Track streaming activity
     handle_presence_update(guild_id, new_presence)
   end
 
   @impl true
   def handle_event({:VOICE_STATE_UPDATE, voice_state, _ws_state}) do
+    Ddbm.Health.mark_gateway_event()
     # Track "Go Live" screen shares
     handle_voice_state(voice_state)
   end
 
   @impl true
   def handle_event(_event) do
+    Ddbm.Health.mark_gateway_event()
     :noop
   end
 

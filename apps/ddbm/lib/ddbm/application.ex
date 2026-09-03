@@ -13,6 +13,8 @@ defmodule Ddbm.Application do
        repos: Application.fetch_env!(:ddbm, :ecto_repos), skip: skip_migrations?()},
       {DNSCluster, query: Application.get_env(:ddbm, :dns_cluster_query) || :ignore},
       {Phoenix.PubSub, name: Ddbm.PubSub},
+      Ddbm.Health,
+      {Task.Supervisor, name: Ddbm.Health.TaskSupervisor},
       {Ddbm.Riot.RateLimiter, Application.get_env(:ddbm, Ddbm.Riot.RateLimiter, [])},
       Ddbm.Riot.MatchCache,
       {Oban, Application.fetch_env!(:ddbm, Oban)},

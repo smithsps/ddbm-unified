@@ -29,6 +29,16 @@ config :ddbm, Ddbm.Riot,
   history_poll_seconds: 180,
   result_poll_seconds: 120
 
+config :ddbm, Ddbm.Health, down_grace_seconds: 600
+
+config :ddbm, Ddbm.Workers.HealthCheckWorker,
+  enabled: true,
+  rung_1_streak: 3,
+  rung_2_streak: 6,
+  rung_1_cooldown_seconds: 300,
+  rung_2_cooldown_seconds: 1_800,
+  auto_repair: :on
+
 config :ddbm, :role_menu_role_provider, DdbmDiscord.GuildRoleProvider
 
 config :ddbm, Oban,
@@ -55,8 +65,8 @@ config :ddbm, Oban,
        {"* * * * *", Ddbm.Workers.RiotBettingWorker},
        # Refresh cached Riot IDs daily at 4:30am UTC
        {"30 4 * * *", Ddbm.Workers.RiotAccountRefreshWorker},
-       # Detect and recover a wedged Discord gateway connection
-       {"*/2 * * * *", Ddbm.Workers.GatewayHealthCheckWorker}
+       # Detect and recover a wedged Discord gateway or REST connection
+       {"* * * * *", Ddbm.Workers.HealthCheckWorker}
      ]},
     {Oban.Plugins.Pruner, max_age: 60 * 60 * 24 * 7},
     {Oban.Plugins.Lifeline, rescue_after: :timer.minutes(30)}
@@ -104,7 +114,7 @@ config :tailwind,
 # Configures Elixir's Logger
 config :logger, :default_formatter,
   format: "$time $metadata[$level] $message\n",
-  metadata: [:request_id]
+  metadata: [:request_id, :health_check, :verdict, :action]
 
 # Use Jason for JSON parsing in Phoenix
 config :phoenix, :json_library, Jason

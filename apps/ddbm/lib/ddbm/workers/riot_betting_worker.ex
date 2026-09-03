@@ -1,7 +1,11 @@
 defmodule Ddbm.Workers.RiotBettingWorker do
   @moduledoc "Direct Riot polling for automatic discovery, tracking, and settlement."
 
-  use Oban.Worker, queue: :betting, max_attempts: 1
+  use Oban.Worker,
+    queue: :betting,
+    max_attempts: 1,
+    unique: [period: 90, states: [:available, :scheduled, :executing]]
+
   require Logger
 
   alias Ddbm.{Betting, Riot}
@@ -11,6 +15,9 @@ defmodule Ddbm.Workers.RiotBettingWorker do
 
   @remake_seconds 300
   @warning_key {__MODULE__, :missing_key_warning}
+
+  @impl Oban.Worker
+  def timeout(_job), do: :timer.minutes(2)
 
   @impl Oban.Worker
   def perform(%Oban.Job{}) do

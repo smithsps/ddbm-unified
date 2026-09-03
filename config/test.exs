@@ -36,6 +36,12 @@ config :ddbm, Oban,
 # Disable Discord bot in test
 config :ddbm_discord, start_bot: false
 config :ddbm, :role_menu_role_provider, Ddbm.RoleMenus.NoopRoleProvider
+config :ddbm, Ddbm.Health, down_grace_seconds: 1
+
+config :ddbm, Ddbm.Workers.HealthCheckWorker,
+  enabled: false,
+  auto_repair: :off,
+  probe_timeout_ms: 50
 
 # Route Riot API calls through Req.Test stubs (no real HTTP in tests).
 config :ddbm, Ddbm.Riot.Client,
