@@ -65,6 +65,30 @@ type Store interface {
 	RecordTrackingPoll(ctx context.Context, marketID string, misses int, next time.Time) error
 	AdvanceRiotMarket(ctx context.Context, marketID, state string, at, next time.Time) error
 
+	// Role menus.
+	CreateRoleMenu(ctx context.Context, m sqlite.RoleMenu, at time.Time) error
+	UpdateRoleMenu(ctx context.Context, guildID, id, title, description string, at time.Time) error
+	DeleteRoleMenu(ctx context.Context, guildID, id string) error
+	AddRoleMenuOption(ctx context.Context, guildID string, o sqlite.RoleMenuOption, at time.Time) error
+	DeleteRoleMenuOption(ctx context.Context, guildID, menuID string, optionID int64, at time.Time) error
+	GetRoleMenu(ctx context.Context, id string) (sqlite.RoleMenu, error)
+	ListRoleMenus(ctx context.Context, guildID string) ([]sqlite.RoleMenu, error)
+	PendingRoleMenus(ctx context.Context, guildID string, at time.Time, limit int) ([]sqlite.RoleMenu, error)
+	UpdateRoleMenuProjection(ctx context.Context, m sqlite.RoleMenu, at time.Time) error
+	ResetRoleMenuProjection(ctx context.Context, id string, at time.Time) error
+
+	// Betting alert subscriptions and the betting records.
+	EnableBettingAlert(ctx context.Context, guildID, userID string, expiresAt, at time.Time) error
+	DisableBettingAlert(ctx context.Context, guildID, userID string) (bool, error)
+	MarkAlertRoleApplied(ctx context.Context, guildID, userID string, applied bool, at time.Time) error
+	ActiveAlerts(ctx context.Context, guildID string, at time.Time) ([]sqlite.BettingAlert, error)
+	ExpiredAlerts(ctx context.Context, guildID string, at time.Time) ([]sqlite.BettingAlert, error)
+	RecordPicks(ctx context.Context, guildID string) ([]domain.RecordPick, error)
+	ListRecordHolders(ctx context.Context, guildID string) ([]sqlite.RecordHolder, error)
+	UpsertRecordHolder(ctx context.Context, h sqlite.RecordHolder, at time.Time) error
+	DeactivateRecordHolder(ctx context.Context, guildID, record string, at time.Time) error
+	MarkRecordRole(ctx context.Context, guildID, record, userID string, at time.Time) error
+
 	UpsertGuildMember(context.Context, sqlite.GuildMember) error
 	DisplayName(ctx context.Context, guildID, userID string) (string, error)
 	CheckSchema(context.Context) error

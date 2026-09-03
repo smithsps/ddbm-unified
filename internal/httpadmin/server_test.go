@@ -195,6 +195,9 @@ func newServer(t *testing.T, override Dependencies) *Server {
 	if override.Riot != nil {
 		deps.Riot = override.Riot
 	}
+	if override.RoleMenus != nil {
+		deps.RoleMenus = override.RoleMenus
+	}
 	if override.Schema != nil {
 		deps.Schema = override.Schema
 	}
@@ -319,5 +322,148 @@ func TestRiotPageListsAccountsAndOffersTheOppositeWatchAction(t *testing.T) {
 		if !strings.Contains(body, want) {
 			t.Fatalf("page is missing %q", want)
 		}
+	}
+}
+
+// fakeRoleMenus records what the admin pages asked for.
+type fakeRoleMenus struct {
+	menus   []RoleMenu
+	roles   []GuildRole
+	created []string
+	added   []string
+	removed []int64
+	posted  []string
+	deleted []string
+	listErr error
+	roleErr error
+}
+
+func (f *fakeRoleMenus) ListMenus(context.Context) ([]RoleMenu, error) {
+	return f.menus, f.listErr
+}
+
+func (f *fakeRoleMenus) AvailableRoles(context.Context) ([]GuildRole, error) {
+	return f.roles, f.roleErr
+}
+
+func (f *fakeRoleMenus) CreateMenu(_ context.Context, channelID, title, _, _ string) (string, error) {
+	f.created = append(f.created, channelID+"/"+title)
+	return "m1", nil
+}
+
+func (f *fakeRoleMenus) DeleteMenu(_ context.Context, menuID, _ string) error {
+	f.deleted = append(f.deleted, menuID)
+	return nil
+}
+
+func (f *fakeRoleMenus) AddOption(_ context.Context, menuID, roleID, label, _, _ string) error {
+	f.added = append(f.added, menuID+"/"+roleID+"/"+label)
+	return nil
+}
+
+func (f *fakeRoleMenus) RemoveOption(_ context.Context, _ string, optionID int64, _ string) error {
+	f.removed = append(f.removed, optionID)
+	return nil
+}
+
+func (f *fakeRoleMenus) PublishMenu(_ context.Context, menuID, _ string) error {
+	f.posted = append(f.posted, menuID)
+	return nil
+}
+
+// Role menus are hidden entirely when no service is wired, the same way League
+// is: the section depends on a Discord gateway this process may not have.
+func TestRoleMenuPagesAreAbsentWithoutAService(t *testing.T) {
+	s := newServer(t, Dependencies{})
+	response := httptest.NewRecorder()
+	s.Router().ServeHTTP(response, withSession(t, s, http.MethodGet, "/admin/roles", nil))
+	if response.Code != http.StatusNotFound {
+		t.Fatalf("status = %d, want 404", response.Code)
+	}
+}
+
+func TestTheRoleMenuPageShowsMenusAndTheirRoles(t *testing.T) {
+	service := &fakeRoleMenus{
+		menus: []RoleMenu{{ID: "m1", ChannelID: "c1", Title: "Chat Areas", MessageID: "msg-1", Published: true,
+			Options: []RoleMenuOption{{ID: 6, RoleID: "r1", RoleName: "Bakers", Label: "Bakers", Emoji: "\U0001F956"}}}},
+		roles: []GuildRole{{ID: "r1", Name: "Bakers"}, {ID: "r2", Name: "Football"}},
+	}
+	s := newServer(t, Dependencies{RoleMenus: service})
+	response := httptest.NewRecorder()
+	s.Router().ServeHTTP(response, withSession(t, s, http.MethodGet, "/admin/roles", nil))
+	if response.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", response.Code)
+	}
+	body := response.Body.String()
+	for _, want := range []string{"Chat Areas", "Bakers", "Football", "Refresh the message", "/admin/roles/options/add"} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("the role menu page is missing %q", want)
+		}
+	}
+}
+
+// The picker is decoration: a Discord outage must leave the page usable with a
+// free-text role ID rather than failing.
+func TestTheRoleMenuPageSurvivesADiscordOutage(t *testing.T) {
+	service := &fakeRoleMenus{
+		menus:   []RoleMenu{{ID: "m1", ChannelID: "c1", Title: "Chat Areas"}},
+		roleErr: errors.New("discord is offline"),
+	}
+	s := newServer(t, Dependencies{RoleMenus: service})
+	response := httptest.NewRecorder()
+	s.Router().ServeHTTP(response, withSession(t, s, http.MethodGet, "/admin/roles", nil))
+	if response.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", response.Code)
+	}
+	if !strings.Contains(response.Body.String(), `name="role_id" placeholder="Role ID"`) {
+		t.Fatal("the page did not fall back to a free-text role ID")
+	}
+}
+
+func TestAddingARoleToAMenuRequiresCSRF(t *testing.T) {
+	service := &fakeRoleMenus{}
+	s := newServer(t, Dependencies{RoleMenus: service})
+	body := "menu_id=m1&role_id=r1&label=Bakers"
+	request := withSession(t, s, http.MethodPost, "/admin/roles/options/add", strings.NewReader(body))
+	request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	response := httptest.NewRecorder()
+	s.Router().ServeHTTP(response, request)
+	if response.Code != http.StatusForbidden {
+		t.Fatalf("status = %d, want 403", response.Code)
+	}
+	if len(service.added) != 0 {
+		t.Fatal("a role was added without a CSRF token")
+	}
+
+	current, err := s.currentSession(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	good := httptest.NewRequest(http.MethodPost, "/admin/roles/options/add", strings.NewReader(url.Values{
+		"menu_id": {"m1"}, "role_id": {"r1"}, "label": {"Bakers"}, "csrf": {current.CSRF},
+	}.Encode()))
+	for _, cookie := range request.Cookies() {
+		good.AddCookie(cookie)
+	}
+	good.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	goodResponse := httptest.NewRecorder()
+	s.Router().ServeHTTP(goodResponse, good)
+	if goodResponse.Code != http.StatusSeeOther {
+		t.Fatalf("status = %d, want 303", goodResponse.Code)
+	}
+	if len(service.added) != 1 || service.added[0] != "m1/r1/Bakers" {
+		t.Fatalf("added = %v", service.added)
+	}
+}
+
+func TestPostingAMenuRequiresCSRF(t *testing.T) {
+	service := &fakeRoleMenus{}
+	s := newServer(t, Dependencies{RoleMenus: service})
+	request := withSession(t, s, http.MethodPost, "/admin/roles/publish", strings.NewReader("menu_id=m1"))
+	request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	response := httptest.NewRecorder()
+	s.Router().ServeHTTP(response, request)
+	if response.Code != http.StatusForbidden || len(service.posted) != 0 {
+		t.Fatalf("status = %d, posted = %v", response.Code, service.posted)
 	}
 }

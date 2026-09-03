@@ -76,3 +76,36 @@ type RiotService interface {
 	SetAutoWatch(ctx context.Context, puuid string, watch bool, actorID string) error
 	UnlinkAccount(ctx context.Context, puuid, actorID string) error
 }
+
+// RoleMenu is one self-service role picker as the admin page shows it.
+type RoleMenu struct {
+	ID, ChannelID, Title, Description string
+	MessageID, Status, LastError      string
+	Published                         bool
+	Options                           []RoleMenuOption
+}
+
+type RoleMenuOption struct {
+	ID           int64
+	RoleID       string
+	RoleName     string
+	Label, Emoji string
+}
+
+// GuildRole is a role the bot may offer on a menu.
+type GuildRole struct {
+	ID, Name string
+}
+
+// RoleMenuService manages self-service role menus. Like RiotService it is
+// optional: a nil value hides the whole section, which is what happens when
+// the process runs without a Discord gateway.
+type RoleMenuService interface {
+	ListMenus(context.Context) ([]RoleMenu, error)
+	AvailableRoles(context.Context) ([]GuildRole, error)
+	CreateMenu(ctx context.Context, channelID, title, description, actorID string) (string, error)
+	DeleteMenu(ctx context.Context, menuID, actorID string) error
+	AddOption(ctx context.Context, menuID, roleID, label, emoji, actorID string) error
+	RemoveOption(ctx context.Context, menuID string, optionID int64, actorID string) error
+	PublishMenu(ctx context.Context, menuID, actorID string) error
+}

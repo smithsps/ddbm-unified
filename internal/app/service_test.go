@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -31,6 +32,16 @@ type fakeDiscord struct {
 	created  int
 	failEdit int
 	members  map[string]bool
+
+	// messages keeps every message the service posts, keyed by ID, so tests
+	// that involve more than one board (a market and a role menu) can tell
+	// them apart. roles is the guild's member->role state.
+	messages     map[string]ports.Message
+	notices      []string
+	lastResponse ports.Message
+	roles        map[string]map[string]bool
+	guildRoles   []ports.Role
+	roleErr      error
 }
 
 func (f *fakeDiscord) RegisterGuildCommands(context.Context, string, []ports.Command) error {
@@ -43,24 +54,41 @@ func (f *fakeDiscord) EditOriginalResponse(_ context.Context, _ ports.Interactio
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.replies = append(f.replies, m.Content)
+	f.lastResponse = m
 	return nil
 }
 func (f *fakeDiscord) CreateMessage(_ context.Context, channelID string, m ports.Message) (ports.MessageRef, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.created++
-	f.board = m
-	f.boardRef = ports.MessageRef{ChannelID: channelID, MessageID: "message-" + strconv.Itoa(f.created)}
-	return f.boardRef, nil
+	ref := ports.MessageRef{ChannelID: channelID, MessageID: "message-" + strconv.Itoa(f.created)}
+	if f.messages == nil {
+		f.messages = map[string]ports.Message{}
+	}
+	f.messages[ref.MessageID] = m
+	// A plain notice (an alert ping, or a "settle this by hand" message) has no
+	// embeds and must not displace the board tests read back.
+	if len(m.Embeds) > 0 {
+		f.board, f.boardRef = m, ref
+	} else {
+		f.notices = append(f.notices, m.Content)
+	}
+	return ref, nil
 }
-func (f *fakeDiscord) EditMessage(_ context.Context, _ ports.MessageRef, m ports.Message) error {
+func (f *fakeDiscord) EditMessage(_ context.Context, ref ports.MessageRef, m ports.Message) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.failEdit > 0 {
 		f.failEdit--
 		return errors.New("discord is having a moment")
 	}
-	f.board = m
+	if f.messages == nil {
+		f.messages = map[string]ports.Message{}
+	}
+	f.messages[ref.MessageID] = m
+	if len(m.Embeds) > 0 {
+		f.board = m
+	}
 	return nil
 }
 func (f *fakeDiscord) GetMessage(context.Context, ports.MessageRef) (ports.Message, error) {
@@ -73,9 +101,57 @@ func (f *fakeDiscord) GetGuildMember(_ context.Context, guildID, userID string) 
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.members[userID] {
-		return ports.GuildMember{GuildID: guildID, User: ports.User{ID: userID}}, nil
+		return ports.GuildMember{GuildID: guildID, User: ports.User{ID: userID}, Roles: f.rolesFor(userID)}, nil
 	}
 	return ports.GuildMember{}, ports.ErrNotFound
+}
+
+// rolesFor must be called with the mutex held.
+func (f *fakeDiscord) rolesFor(userID string) []string {
+	out := []string{}
+	for roleID, held := range f.roles[userID] {
+		if held {
+			out = append(out, roleID)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+func (f *fakeDiscord) ListGuildRoles(context.Context, string) ([]ports.Role, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.guildRoles, nil
+}
+
+func (f *fakeDiscord) AddGuildMemberRole(_ context.Context, _, userID, roleID string) error {
+	return f.setRole(userID, roleID, true)
+}
+
+func (f *fakeDiscord) RemoveGuildMemberRole(_ context.Context, _, userID, roleID string) error {
+	return f.setRole(userID, roleID, false)
+}
+
+func (f *fakeDiscord) setRole(userID, roleID string, held bool) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.roleErr != nil {
+		return f.roleErr
+	}
+	if f.roles == nil {
+		f.roles = map[string]map[string]bool{}
+	}
+	if f.roles[userID] == nil {
+		f.roles[userID] = map[string]bool{}
+	}
+	f.roles[userID][roleID] = held
+	return nil
+}
+
+func (f *fakeDiscord) hasRole(userID, roleID string) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.roles[userID][roleID]
 }
 func (f *fakeDiscord) ListRecentMessages(context.Context, string, int) ([]ports.MessageWithRef, error) {
 	return nil, nil

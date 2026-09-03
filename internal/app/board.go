@@ -128,6 +128,11 @@ func (s *Service) Reconcile(ctx context.Context) error {
 			failures = errors.Join(failures, fmt.Errorf("project market %s: %w", p.MarketID, err))
 		}
 	}
+	// The social side effects are independent of the boards: a Discord failure
+	// in one must not stop the others from being repaired this pass.
+	failures = errors.Join(failures, s.reconcileRoleMenus(ctx))
+	failures = errors.Join(failures, s.reconcileAlerts(ctx))
+	failures = errors.Join(failures, s.RecalculateRecords(ctx))
 	return failures
 }
 

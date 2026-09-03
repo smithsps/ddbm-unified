@@ -56,6 +56,18 @@ type Discord interface {
 	DeleteMessage(context.Context, MessageRef) error
 	GetGuildMember(context.Context, string, string) (GuildMember, error)
 	ListRecentMessages(context.Context, string, int) ([]MessageWithRef, error)
+	ListGuildRoles(context.Context, string) ([]Role, error)
+	AddGuildMemberRole(ctx context.Context, guildID, userID, roleID string) error
+	RemoveGuildMemberRole(ctx context.Context, guildID, userID, roleID string) error
+}
+
+// Role is a Discord guild role. Managed roles belong to an integration or a
+// bot and cannot be granted, so the admin UI filters them out.
+type Role struct {
+	ID       string
+	Name     string
+	Position int
+	Managed  bool
 }
 
 type InteractionKind string
@@ -199,6 +211,9 @@ type Component struct {
 	CustomID string
 	Style    ButtonStyle
 	Disabled bool
+	// Emoji is a unicode emoji shown before the label. Custom guild emoji are
+	// deliberately unsupported: they would tie stored menu data to one guild.
+	Emoji string
 }
 
 type ButtonStyle string

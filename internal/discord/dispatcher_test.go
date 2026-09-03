@@ -101,3 +101,13 @@ func (r *recordingDiscord) Acknowledge(_ context.Context, _ ports.Interaction, r
 	r.response = response
 	return nil
 }
+
+func (*recordingDiscord) ListGuildRoles(context.Context, string) ([]ports.Role, error) {
+	return nil, nil
+}
+func (*recordingDiscord) AddGuildMemberRole(context.Context, string, string, string) error {
+	return nil
+}
+func (*recordingDiscord) RemoveGuildMemberRole(context.Context, string, string, string) error {
+	return nil
+}

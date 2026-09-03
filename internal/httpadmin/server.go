@@ -26,6 +26,7 @@ type Dependencies struct {
 	Economy       EconomyService
 	Markets       MarketService
 	Riot          RiotService
+	RoleMenus     RoleMenuService
 	Schema        SchemaChecker
 	DiscordStatus DiscordStatusProvider
 	Clock         ports.Clock
@@ -39,13 +40,14 @@ type Server struct {
 	economy                EconomyService
 	markets                MarketService
 	riot                   RiotService
+	roleMenus              RoleMenuService
 	schema                 SchemaChecker
 	discordStatus          DiscordStatusProvider
 	codec                  sessionCodec
 	cookieSecure           bool
 	clock                  ports.Clock
 	login, dashboard, list *template.Template
-	riotPage               *template.Template
+	riotPage, rolesPage    *template.Template
 }
 
 // New validates dependencies and returns a fully configured router owner.
@@ -72,11 +74,15 @@ func New(cfg config.Config, deps Dependencies) (*Server, error) {
 	if err != nil {
 		return nil, fmt.Errorf("parse riot template: %w", err)
 	}
+	rolesPage, err := adminweb.Roles()
+	if err != nil {
+		return nil, fmt.Errorf("parse roles template: %w", err)
+	}
 	clock := deps.Clock
 	if clock == nil {
 		clock = ports.SystemClock{}
 	}
-	return &Server{cfg: cfg, oauth: deps.OAuth, membership: deps.Membership, economy: deps.Economy, markets: deps.Markets, riot: deps.Riot, schema: deps.Schema, discordStatus: deps.DiscordStatus, codec: sessionCodec{key: []byte(cfg.SessionSecret)}, cookieSecure: cfg.CookieSecure, clock: clock, login: login, dashboard: dashboard, list: list, riotPage: riotPage}, nil
+	return &Server{cfg: cfg, oauth: deps.OAuth, membership: deps.Membership, economy: deps.Economy, markets: deps.Markets, riot: deps.Riot, roleMenus: deps.RoleMenus, schema: deps.Schema, discordStatus: deps.DiscordStatus, codec: sessionCodec{key: []byte(cfg.SessionSecret)}, cookieSecure: cfg.CookieSecure, clock: clock, login: login, dashboard: dashboard, list: list, riotPage: riotPage, rolesPage: rolesPage}, nil
 }
 
 // Router exposes public health and authentication routes plus the protected
@@ -96,6 +102,14 @@ func (s *Server) Router() http.Handler {
 		r.Post("/admin/economy/adjust", s.adjustEconomy)
 		r.Get("/admin/markets", s.marketList)
 		r.Post("/admin/markets/recover", s.recoverMarket)
+		if s.roleMenus != nil {
+			r.Get("/admin/roles", s.roleMenuList)
+			r.Post("/admin/roles/create", s.createRoleMenu)
+			r.Post("/admin/roles/delete", s.deleteRoleMenu)
+			r.Post("/admin/roles/publish", s.publishRoleMenu)
+			r.Post("/admin/roles/options/add", s.addRoleMenuOption)
+			r.Post("/admin/roles/options/remove", s.removeRoleMenuOption)
+		}
 		if s.riot != nil {
 			r.Get("/admin/riot", s.riotList)
 			r.Post("/admin/riot/link", s.linkRiotAccount)
@@ -111,8 +125,22 @@ type page struct {
 	Markets                            []Market
 	RiotAccounts                       []RiotAccount
 	Platforms                          []string
-	// RiotEnabled drives the navigation link; League is hidden without a key.
-	RiotEnabled bool
+	RoleMenus                          []RoleMenu
+	GuildRoles                         []GuildRole
+	// RiotEnabled and RolesEnabled drive the navigation links. A section whose
+	// dependency was not supplied is hidden rather than rendered broken.
+	RiotEnabled  bool
+	RolesEnabled bool
+}
+
+// newPage seeds the fields every rendered page needs: who is signed in, their
+// CSRF token, and which optional sections exist.
+func (s *Server) newPage(r *http.Request, title string) page {
+	current := sessionFrom(r)
+	return page{
+		Title: title, UserID: current.UserID, CSRF: current.CSRF,
+		RiotEnabled: s.riot != nil, RolesEnabled: s.roleMenus != nil,
+	}
 }
 
 func (s *Server) loginPage(w http.ResponseWriter, r *http.Request) {
@@ -205,8 +233,9 @@ type userKey struct{}
 func sessionFrom(r *http.Request) session { return r.Context().Value(userKey{}).(session) }
 
 func (s *Server) dashboardPage(w http.ResponseWriter, r *http.Request) {
-	current := sessionFrom(r)
-	s.render(w, s.dashboard, "dashboard", page{Title: "DDbM admin", UserID: current.UserID, CSRF: current.CSRF, RiotEnabled: s.riot != nil, Notice: strings.TrimSpace(r.URL.Query().Get("notice"))})
+	p := s.newPage(r, "DDbM admin")
+	p.Notice = strings.TrimSpace(r.URL.Query().Get("notice"))
+	s.render(w, s.dashboard, "dashboard", p)
 }
 
 func (s *Server) adjustEconomy(w http.ResponseWriter, r *http.Request) {
@@ -217,12 +246,12 @@ func (s *Server) adjustEconomy(w http.ResponseWriter, r *http.Request) {
 	}
 	amount, err := strconv.ParseInt(strings.TrimSpace(r.PostFormValue("amount")), 10, 64)
 	if err != nil || amount == 0 {
-		s.render(w, s.dashboard, "dashboard", page{Title: "DDbM admin", UserID: current.UserID, CSRF: current.CSRF, Error: "Amount must be a non-zero integer."})
+		s.renderDashboardError(w, r, "Amount must be a non-zero integer.")
 		return
 	}
 	userID, reason := strings.TrimSpace(r.PostFormValue("user_id")), strings.TrimSpace(r.PostFormValue("reason"))
 	if userID == "" || reason == "" || len(reason) > 240 {
-		s.render(w, s.dashboard, "dashboard", page{Title: "DDbM admin", UserID: current.UserID, CSRF: current.CSRF, Error: "A user ID and a reason of at most 240 characters are required."})
+		s.renderDashboardError(w, r, "A user ID and a reason of at most 240 characters are required.")
 		return
 	}
 	if err := s.economy.AdjustBalance(r.Context(), userID, amount, reason, current.UserID); err != nil {
@@ -232,10 +261,16 @@ func (s *Server) adjustEconomy(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, "/admin?notice=Economy+adjustment+recorded", http.StatusSeeOther)
 }
 
+func (s *Server) renderDashboardError(w http.ResponseWriter, r *http.Request, failure string) {
+	p := s.newPage(r, "DDbM admin")
+	p.Error = failure
+	s.render(w, s.dashboard, "dashboard", p)
+}
+
 func (s *Server) marketList(w http.ResponseWriter, r *http.Request) {
-	current := sessionFrom(r)
 	markets, err := s.markets.ListMarkets(r.Context())
-	p := page{Title: "Markets", UserID: current.UserID, CSRF: current.CSRF, Markets: markets, RiotEnabled: s.riot != nil}
+	p := s.newPage(r, "Markets")
+	p.Markets = markets
 	if err != nil {
 		p.Error = "Markets are temporarily unavailable."
 	}
@@ -265,12 +300,9 @@ func (s *Server) riotList(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) renderRiot(w http.ResponseWriter, r *http.Request, failure, notice string) {
-	current := sessionFrom(r)
 	accounts, err := s.riot.ListAccounts(r.Context())
-	p := page{
-		Title: "League", UserID: current.UserID, CSRF: current.CSRF, RiotAccounts: accounts,
-		Platforms: riot.Platforms(), RiotEnabled: true, Error: failure, Notice: notice,
-	}
+	p := s.newPage(r, "League")
+	p.RiotAccounts, p.Platforms, p.Error, p.Notice = accounts, riot.Platforms(), failure, notice
 	if err != nil && failure == "" {
 		p.Error = "League accounts are temporarily unavailable."
 	}
@@ -332,6 +364,122 @@ func (s *Server) unlinkRiotAccount(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	http.Redirect(w, r, "/admin/riot?notice=League+account+unlinked", http.StatusSeeOther)
+}
+
+func (s *Server) roleMenuList(w http.ResponseWriter, r *http.Request) {
+	s.renderRoles(w, r, "", strings.TrimSpace(r.URL.Query().Get("notice")))
+}
+
+func (s *Server) renderRoles(w http.ResponseWriter, r *http.Request, failure, notice string) {
+	p := s.newPage(r, "Role menus")
+	p.Error, p.Notice = failure, notice
+	menus, err := s.roleMenus.ListMenus(r.Context())
+	if err != nil && p.Error == "" {
+		p.Error = "Role menus are temporarily unavailable."
+	}
+	p.RoleMenus = menus
+	// A Discord outage must not make the page unusable: the role picker simply
+	// falls back to a free-text role ID.
+	if roles, err := s.roleMenus.AvailableRoles(r.Context()); err == nil {
+		p.GuildRoles = roles
+	}
+	s.render(w, s.rolesPage, "roles", p)
+}
+
+func (s *Server) createRoleMenu(w http.ResponseWriter, r *http.Request) {
+	current := sessionFrom(r)
+	if !validCSRF(r, current) {
+		http.Error(w, "invalid CSRF token", http.StatusForbidden)
+		return
+	}
+	channelID := strings.TrimSpace(r.PostFormValue("channel_id"))
+	title := strings.TrimSpace(r.PostFormValue("title"))
+	if channelID == "" || title == "" {
+		s.renderRoles(w, r, "A channel ID and a title are required.", "")
+		return
+	}
+	_, err := s.roleMenus.CreateMenu(r.Context(), channelID, title, strings.TrimSpace(r.PostFormValue("description")), current.UserID)
+	if err != nil {
+		s.renderRoles(w, r, "Could not create that menu: "+err.Error(), "")
+		return
+	}
+	http.Redirect(w, r, "/admin/roles?notice=Role+menu+created", http.StatusSeeOther)
+}
+
+func (s *Server) deleteRoleMenu(w http.ResponseWriter, r *http.Request) {
+	current := sessionFrom(r)
+	if !validCSRF(r, current) {
+		http.Error(w, "invalid CSRF token", http.StatusForbidden)
+		return
+	}
+	menuID := strings.TrimSpace(r.PostFormValue("menu_id"))
+	if menuID == "" {
+		http.Error(w, "menu_id is required", http.StatusBadRequest)
+		return
+	}
+	if err := s.roleMenus.DeleteMenu(r.Context(), menuID, current.UserID); err != nil {
+		s.renderRoles(w, r, "Could not delete that menu: "+err.Error(), "")
+		return
+	}
+	http.Redirect(w, r, "/admin/roles?notice=Role+menu+deleted", http.StatusSeeOther)
+}
+
+func (s *Server) publishRoleMenu(w http.ResponseWriter, r *http.Request) {
+	current := sessionFrom(r)
+	if !validCSRF(r, current) {
+		http.Error(w, "invalid CSRF token", http.StatusForbidden)
+		return
+	}
+	menuID := strings.TrimSpace(r.PostFormValue("menu_id"))
+	if menuID == "" {
+		http.Error(w, "menu_id is required", http.StatusBadRequest)
+		return
+	}
+	if err := s.roleMenus.PublishMenu(r.Context(), menuID, current.UserID); err != nil {
+		s.renderRoles(w, r, "Could not post that menu: "+err.Error(), "")
+		return
+	}
+	http.Redirect(w, r, "/admin/roles?notice=Role+menu+posted", http.StatusSeeOther)
+}
+
+func (s *Server) addRoleMenuOption(w http.ResponseWriter, r *http.Request) {
+	current := sessionFrom(r)
+	if !validCSRF(r, current) {
+		http.Error(w, "invalid CSRF token", http.StatusForbidden)
+		return
+	}
+	menuID := strings.TrimSpace(r.PostFormValue("menu_id"))
+	roleID := strings.TrimSpace(r.PostFormValue("role_id"))
+	label := strings.TrimSpace(r.PostFormValue("label"))
+	if menuID == "" || roleID == "" || label == "" {
+		s.renderRoles(w, r, "A menu, a role, and a label are required.", "")
+		return
+	}
+	err := s.roleMenus.AddOption(r.Context(), menuID, roleID, label, strings.TrimSpace(r.PostFormValue("emoji")), current.UserID)
+	if err != nil {
+		s.renderRoles(w, r, "Could not add that role: "+err.Error(), "")
+		return
+	}
+	http.Redirect(w, r, "/admin/roles?notice=Role+added", http.StatusSeeOther)
+}
+
+func (s *Server) removeRoleMenuOption(w http.ResponseWriter, r *http.Request) {
+	current := sessionFrom(r)
+	if !validCSRF(r, current) {
+		http.Error(w, "invalid CSRF token", http.StatusForbidden)
+		return
+	}
+	menuID := strings.TrimSpace(r.PostFormValue("menu_id"))
+	optionID, err := strconv.ParseInt(strings.TrimSpace(r.PostFormValue("option_id")), 10, 64)
+	if menuID == "" || err != nil {
+		http.Error(w, "menu_id and a numeric option_id are required", http.StatusBadRequest)
+		return
+	}
+	if err := s.roleMenus.RemoveOption(r.Context(), menuID, optionID, current.UserID); err != nil {
+		s.renderRoles(w, r, "Could not remove that role: "+err.Error(), "")
+		return
+	}
+	http.Redirect(w, r, "/admin/roles?notice=Role+removed", http.StatusSeeOther)
 }
 
 func (s *Server) health(w http.ResponseWriter, r *http.Request) {

@@ -23,6 +23,10 @@ func Markets() (*template.Template, error) {
 	return template.ParseFS(files, "templates/layout.html", "templates/markets.html")
 }
 
+func Roles() (*template.Template, error) {
+	return template.ParseFS(files, "templates/layout.html", "templates/roles.html")
+}
+
 func Riot() (*template.Template, error) {
 	return template.ParseFS(files, "templates/layout.html", "templates/riot.html")
 }

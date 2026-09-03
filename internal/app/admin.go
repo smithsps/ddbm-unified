@@ -208,3 +208,109 @@ func (a AdminRiot) UnlinkAccount(ctx context.Context, puuid, actorID string) err
 	a.Service.log("admin %s unlinked %s", actorID, puuid)
 	return a.Service.Store.DeleteRiotAccount(ctx, a.Service.GuildID, puuid)
 }
+
+// AdminRoleMenus adapts the service to the admin UI's role-menu surface.
+type AdminRoleMenus struct{ Service *Service }
+
+func (a AdminRoleMenus) ListMenus(ctx context.Context) ([]httpadmin.RoleMenu, error) {
+	menus, err := a.Service.Store.ListRoleMenus(ctx, a.Service.GuildID)
+	if err != nil {
+		return nil, err
+	}
+	// Role names come from Discord and are decoration only, so a failure here
+	// leaves the IDs on show rather than failing the page.
+	names := map[string]string{}
+	if roles, err := a.Service.Discord.ListGuildRoles(ctx, a.Service.GuildID); err == nil {
+		for _, role := range roles {
+			names[role.ID] = role.Name
+		}
+	}
+	out := make([]httpadmin.RoleMenu, 0, len(menus))
+	for _, menu := range menus {
+		view := httpadmin.RoleMenu{
+			ID: menu.ID, ChannelID: menu.ChannelID, Title: menu.Title, Description: menu.Description,
+			MessageID: menu.MessageID, Status: menu.Status, LastError: menu.LastError,
+			Published: menu.MessageID != "",
+		}
+		for _, option := range menu.Options {
+			view.Options = append(view.Options, httpadmin.RoleMenuOption{
+				ID: option.ID, RoleID: option.RoleID, RoleName: names[option.RoleID],
+				Label: option.Label, Emoji: option.Emoji,
+			})
+		}
+		out = append(out, view)
+	}
+	return out, nil
+}
+
+// AvailableRoles lists the roles an admin may put on a menu. Managed roles
+// belong to integrations and cannot be granted, so they are filtered out.
+func (a AdminRoleMenus) AvailableRoles(ctx context.Context) ([]httpadmin.GuildRole, error) {
+	roles, err := a.Service.Discord.ListGuildRoles(ctx, a.Service.GuildID)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]httpadmin.GuildRole, 0, len(roles))
+	for _, role := range roles {
+		if role.Managed || role.Name == "@everyone" {
+			continue
+		}
+		out = append(out, httpadmin.GuildRole{ID: role.ID, Name: role.Name})
+	}
+	return out, nil
+}
+
+func (a AdminRoleMenus) CreateMenu(ctx context.Context, channelID, title, description, actorID string) (string, error) {
+	id, err := a.Service.CreateRoleMenu(ctx, channelID, title, description)
+	if err != nil {
+		return "", err
+	}
+	a.Service.log("admin %s created role menu %s in %s", actorID, id, channelID)
+	return id, nil
+}
+
+func (a AdminRoleMenus) DeleteMenu(ctx context.Context, menuID, actorID string) error {
+	a.Service.log("admin %s deleted role menu %s", actorID, menuID)
+	return a.Service.DeleteRoleMenu(ctx, menuID)
+}
+
+func (a AdminRoleMenus) AddOption(ctx context.Context, menuID, roleID, label, emoji, actorID string) error {
+	err := a.Service.Store.AddRoleMenuOption(ctx, a.Service.GuildID, sqlite.RoleMenuOption{
+		MenuID: menuID, RoleID: roleID, Label: label, Emoji: emoji,
+	}, a.Service.now())
+	if errors.Is(err, sqlite.ErrConflict) {
+		return errors.New("that role is already on the menu")
+	}
+	if err != nil {
+		return err
+	}
+	a.Service.log("admin %s added role %s to menu %s", actorID, roleID, menuID)
+	return a.publishIfPosted(ctx, menuID)
+}
+
+func (a AdminRoleMenus) RemoveOption(ctx context.Context, menuID string, optionID int64, actorID string) error {
+	if err := a.Service.Store.DeleteRoleMenuOption(ctx, a.Service.GuildID, menuID, optionID, a.Service.now()); err != nil {
+		return err
+	}
+	a.Service.log("admin %s removed option %d from menu %s", actorID, optionID, menuID)
+	return a.publishIfPosted(ctx, menuID)
+}
+
+func (a AdminRoleMenus) PublishMenu(ctx context.Context, menuID, actorID string) error {
+	a.Service.log("admin %s posted role menu %s", actorID, menuID)
+	return a.Service.ProjectRoleMenu(ctx, menuID)
+}
+
+// publishIfPosted refreshes a menu that is already live. A menu that has not
+// been posted yet is left alone so an admin can finish building it before it
+// appears in the channel.
+func (a AdminRoleMenus) publishIfPosted(ctx context.Context, menuID string) error {
+	menu, err := a.Service.Store.GetRoleMenu(ctx, menuID)
+	if err != nil || menu.MessageID == "" {
+		return nil
+	}
+	if err := a.Service.ProjectRoleMenu(ctx, menuID); err != nil {
+		a.Service.log("role menu %s saved but not refreshed yet: %v", menuID, err)
+	}
+	return nil
+}

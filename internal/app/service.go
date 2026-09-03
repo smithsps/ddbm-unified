@@ -26,6 +26,12 @@ type Service struct {
 	MarketChannelID string
 	Admins          map[string]struct{}
 	Logger          *slog.Logger
+
+	// AlertRoleID is pinged when a market opens and granted to members who opt
+	// in with /bet alerts. RecordRoleIDs maps a betting record to the role that
+	// marks its holder. Both are optional: empty means the feature is inert.
+	AlertRoleID   string
+	RecordRoleIDs map[string]string
 }
 
 func (s *Service) now() time.Time {
@@ -87,6 +93,9 @@ func (s *Service) handleCommand(ctx context.Context, in ports.Interaction) error
 }
 
 func (s *Service) handleComponent(ctx context.Context, in ports.Interaction) error {
+	if roleAction, ok := discord.ParseRoleMenuCustomID(in.CustomID); ok {
+		return s.roleMenuComponent(ctx, in, roleAction)
+	}
 	action, ok := discord.ParseMarketCustomID(in.CustomID)
 	if !ok {
 		return s.reply(ctx, in, "That button is no longer valid.")
@@ -302,6 +311,10 @@ func (s *Service) bet(ctx context.Context, in ports.Interaction) error {
 		return s.confirmMarket(ctx, in, in.Options["market"])
 	case "cancel":
 		return s.cancelMarket(ctx, in, in.Options["market"])
+	case "alerts":
+		return s.alerts(ctx, in)
+	case "records":
+		return s.showRecords(ctx, in)
 	case "prop":
 		// The modal is the response; its submit carries the details.
 		return nil
@@ -343,6 +356,7 @@ func (s *Service) createProp(ctx context.Context, in ports.Interaction) error {
 		s.log("market %s created but its board is not posted yet: %v", market.ID, err)
 		return s.reply(ctx, in, "Created market `%s`. Its board will appear shortly.", market.ID)
 	}
+	s.announceMarket(ctx, market.Title)
 	return s.reply(ctx, in, "Created market `%s` — the board is in <#%s>.", market.ID, s.MarketChannelID)
 }
 

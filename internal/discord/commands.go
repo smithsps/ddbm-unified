@@ -49,6 +49,10 @@ func GuildCommands() []ports.Command {
 					Options: []ports.CommandOption{{Name: "market", Description: "Market ID", Kind: ports.OptionString, Required: true}}},
 				{Name: "cancel", Description: "Cancel and refund a market", Kind: ports.OptionSubcommand,
 					Options: []ports.CommandOption{{Name: "market", Description: "Market ID", Kind: ports.OptionString, Required: true}}},
+				{Name: "alerts", Description: "Get pinged when a market opens today", Kind: ports.OptionSubcommand,
+					Options: []ports.CommandOption{{Name: "state", Description: "On until the day resets, or off", Kind: ports.OptionString, Required: true,
+						Choices: []ports.Choice{{Name: "On", Value: "on"}, {Name: "Off", Value: "off"}}}}},
+				{Name: "records", Description: "Show the current League betting record holders", Kind: ports.OptionSubcommand},
 			},
 		},
 	}

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"sort"
 	"strconv"
 	"time"
 
@@ -109,6 +110,40 @@ func (r *REST) GetGuildMember(ctx context.Context, guildID, userID string) (port
 		result.User = ports.User{ID: member.User.ID, Username: member.User.Username, DisplayName: member.Nick}
 	}
 	return result, nil
+}
+
+// ListGuildRoles returns the guild's roles, highest first, so an admin picking
+// a role from a list sees them in the same order Discord shows them.
+func (r *REST) ListGuildRoles(ctx context.Context, guildID string) ([]ports.Role, error) {
+	roles, err := bounded(ctx, r.timeout(), func() ([]*discordgo.Role, error) {
+		return r.Session.GuildRoles(guildID)
+	})
+	if err != nil {
+		return nil, discordError(err)
+	}
+	out := make([]ports.Role, 0, len(roles))
+	for _, role := range roles {
+		if role == nil {
+			continue
+		}
+		out = append(out, ports.Role{ID: role.ID, Name: role.Name, Position: role.Position, Managed: role.Managed})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Position > out[j].Position })
+	return out, nil
+}
+
+func (r *REST) AddGuildMemberRole(ctx context.Context, guildID, userID, roleID string) error {
+	_, err := bounded(ctx, r.timeout(), func() (struct{}, error) {
+		return struct{}{}, r.Session.GuildMemberRoleAdd(guildID, userID, roleID)
+	})
+	return discordError(err)
+}
+
+func (r *REST) RemoveGuildMemberRole(ctx context.Context, guildID, userID, roleID string) error {
+	_, err := bounded(ctx, r.timeout(), func() (struct{}, error) {
+		return struct{}{}, r.Session.GuildMemberRoleRemove(guildID, userID, roleID)
+	})
+	return discordError(err)
 }
 
 func (r *REST) ListRecentMessages(ctx context.Context, channelID string, limit int) ([]ports.MessageWithRef, error) {
@@ -322,16 +357,37 @@ func discordEmbeds(embeds []ports.Embed) []*discordgo.MessageEmbed {
 	return result
 }
 
+// discordComponents packs buttons into action rows. Discord allows five
+// buttons per row and five rows per message; a role panel can legitimately
+// reach that, so anything beyond the last slot is dropped rather than sent as
+// a payload Discord will reject.
 func discordComponents(components []ports.Component) []discordgo.MessageComponent {
 	if len(components) == 0 {
 		return []discordgo.MessageComponent{}
 	}
-	buttons := make([]discordgo.MessageComponent, 0, len(components))
-	for _, component := range components {
-		buttons = append(buttons, discordgo.Button{Label: component.Label, CustomID: component.CustomID, Style: discordButtonStyle(component.Style), Disabled: component.Disabled})
+	if len(components) > maxButtonsPerRow*maxActionRows {
+		components = components[:maxButtonsPerRow*maxActionRows]
 	}
-	return []discordgo.MessageComponent{discordgo.ActionsRow{Components: buttons}}
+	rows := []discordgo.MessageComponent{}
+	for start := 0; start < len(components); start += maxButtonsPerRow {
+		end := min(start+maxButtonsPerRow, len(components))
+		buttons := make([]discordgo.MessageComponent, 0, end-start)
+		for _, component := range components[start:end] {
+			button := discordgo.Button{Label: component.Label, CustomID: component.CustomID, Style: discordButtonStyle(component.Style), Disabled: component.Disabled}
+			if component.Emoji != "" {
+				button.Emoji = &discordgo.ComponentEmoji{Name: component.Emoji}
+			}
+			buttons = append(buttons, button)
+		}
+		rows = append(rows, discordgo.ActionsRow{Components: buttons})
+	}
+	return rows
 }
+
+const (
+	maxButtonsPerRow = 5
+	maxActionRows    = 5
+)
 
 func modalComponents(inputs []ports.TextInput) []discordgo.MessageComponent {
 	result := make([]discordgo.MessageComponent, 0, len(inputs))

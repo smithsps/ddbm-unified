@@ -68,6 +68,7 @@ func run(logger *slog.Logger) error {
 		Store: store, Discord: rest, Clock: ports.SystemClock{},
 		GuildID: cfg.DiscordGuildID, MarketChannelID: cfg.DiscordMarketChannelID,
 		Admins: cfg.AdminUserIDs, Logger: logger,
+		AlertRoleID: cfg.BettingAlertRoleID, RecordRoleIDs: cfg.RecordRoleIDs,
 	}
 
 	var botUserID string
@@ -97,6 +98,7 @@ func run(logger *slog.Logger) error {
 		Economy:       app.AdminEconomy{Service: service},
 		Markets:       app.AdminMarkets{Service: service},
 		Riot:          riotAdmin,
+		RoleMenus:     app.AdminRoleMenus{Service: service},
 		Schema:        app.SchemaCheck{Store: store},
 		DiscordStatus: app.DiscordStatus{Discord: rest, GuildID: cfg.DiscordGuildID, BotUserID: botUserID, Gateway: cfg.GatewayEnabled},
 		Clock:         ports.SystemClock{},

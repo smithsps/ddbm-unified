@@ -36,3 +36,9 @@ func (m *memoryDiscord) GetGuildMember(context.Context, string, string) (ports.G
 func (m *memoryDiscord) ListRecentMessages(context.Context, string, int) ([]ports.MessageWithRef, error) {
 	return nil, nil
 }
+
+func (*memoryDiscord) ListGuildRoles(context.Context, string) ([]ports.Role, error)     { return nil, nil }
+func (*memoryDiscord) AddGuildMemberRole(context.Context, string, string, string) error { return nil }
+func (*memoryDiscord) RemoveGuildMemberRole(context.Context, string, string, string) error {
+	return nil
+}

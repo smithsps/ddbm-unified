@@ -27,6 +27,10 @@ run = "mix precommit"
 description = "Run the Go service (admin UI, /healthz, Discord bot when enabled)"
 run = "go run ./cmd/ddbm"
 
+[tasks.go-import]
+description = "Import a legacy Elixir database into the Go schema"
+run = "go run ./cmd/ddbm-import"
+
 [tasks.go-test]
 description = "Run the Go test suite"
 run = "go test ./..."

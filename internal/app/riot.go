@@ -400,7 +400,11 @@ func (p *RiotPoller) maybeOpenMarket(ctx context.Context, game riot.LiveGame, in
 		return err
 	}
 	p.log("opened League market %s for %s", marketID, game.MatchID)
-	return p.Service.ProjectMarket(ctx, marketID)
+	if err := p.Service.ProjectMarket(ctx, marketID); err != nil {
+		return err
+	}
+	p.Service.announceMarket(ctx, market.Title)
+	return nil
 }
 
 func (p *RiotPoller) queueAllowed(queueID int) bool {

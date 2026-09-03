@@ -40,6 +40,14 @@ League controls: `RIOT_BETTING_QUEUES` (comma-separated queue IDs, default
 `420,440,400,490,710`), `RIOT_AUTO_WATCH_LIMIT` (default 40 accounts), and
 `GO_RIOT_POLL_INTERVAL` (default `1m`).
 
+Role controls, all optional and all inert when unset:
+`GO_BETTING_ALERT_ROLE_ID` is the role `/bet alerts` grants and revokes and the
+role a new market pings. `GO_RECORD_ROLE_ORACLE`, `GO_RECORD_ROLE_HOT_HAND`,
+and `GO_RECORD_ROLE_HIGH_ROLLER` are the roles that follow each betting record
+holder. They are separate variables rather than one list so a typo cannot
+silently move every record onto the wrong role. The bot's own role must sit
+above every role it hands out, or Discord refuses the grant.
+
 `GO_DAILY_RESET_HOUR` is the UTC hour the economy day turns over; weekly
 windows start on Monday at the same hour. It windows every daily/weekly vanity
 limit and the daily coin claim, so changing it on a live database re-windows
@@ -95,7 +103,10 @@ Every `GO_RECONCILE_INTERVAL` (and once at startup) the process:
 
 1. locks markets whose betting window has closed, and
 2. republishes every board whose message is missing, whose market has moved on,
-   or which a bet marked dirty.
+   or which a bet marked dirty,
+3. republishes any published role menu that has changed,
+4. grants and revokes the betting alert role, and
+5. recalculates the betting records and moves their roles.
 
 Failed publishes back off (30s doubling to 30m) and are retried by the same
 pass, so a Discord outage repairs itself. A board Discord no longer has is
@@ -103,6 +114,55 @@ posted again rather than edited forever.
 
 If a board is deleted from the channel, the admin UI's market recovery forgets
 the message and republishes it on the spot.
+
+## Role menus
+
+A role menu is one posted message with a single **Pick your roles** button.
+Clicking it opens a private panel where a member toggles the menu's roles;
+each toggle answers with a fresh private panel showing the new state. Only the
+roles actually on the menu can be toggled — the custom ID is user-supplied
+data, so a crafted button naming any other role is refused.
+
+Build menus on the admin UI's **Role menus** page. A menu is not posted when it
+is created: finish adding roles, then press **Post the message**. After that,
+every change refreshes the message, and the reconciliation pass repairs it if
+Discord was unavailable at the time. Deleting a menu deletes its message; if
+that call fails the menu is still gone and its orphaned buttons are inert,
+because the nonce no longer resolves.
+
+The role picker on the page comes from Discord. If Discord is unavailable the
+page still works — it falls back to a free-text role ID.
+
+## Betting alerts
+
+`/bet alerts on` grants `GO_BETTING_ALERT_ROLE_ID` until the next economy-day
+boundary; `/bet alerts off` gives it straight back. When a market opens and at
+least one member is subscribed, the market channel gets one short ping message.
+It is deliberately separate from the board, which is edited many times and must
+never re-notify anyone.
+
+A failed Discord call never loses the subscription: the row stands and the
+reconciliation pass grants the role. A lapsed subscription is deleted only
+after its role has actually been removed, so an outage cannot strand the role.
+
+## Betting records
+
+Three records track League betting, and each can move a Discord role:
+
+| Record | Held by | Qualifies |
+| --- | --- | --- |
+| The Oracle | best accuracy over the last 10 picks | at least 5 picks |
+| Hot Hand | longest current winning streak | at least 2 in a row |
+| High Roller | largest net profit | profit above zero |
+
+Only markets the Riot poller resolved by itself count. Props and anything an
+admin resolved are excluded from every metric, including profit, so a record
+cannot be handed out by resolving a market by hand. `/bet records` shows the
+current holders.
+
+Ties break on the record's own metric, then overall accuracy, volume, profit,
+and finally the lower Discord snowflake, so a tie does not make the role flap
+between two equally-qualified members.
 
 ## League auto-betting
 
@@ -141,3 +201,47 @@ Two outcomes are not a normal settlement:
   the market channel, and leaves it for a human to `/bet resolve` or
   `/bet cancel`. Stakes stay in escrow: the game may really have happened, and
   guessing is worse than asking.
+
+## Importing the legacy Elixir database
+
+`cmd/ddbm-import` is the cutover tool. It reads a legacy Elixir database and
+writes it into the Go schema in a single transaction, so a failure leaves the
+destination untouched. It is safe to re-run: every insert is keyed on a
+deterministic legacy identifier.
+
+```
+go run ./cmd/ddbm-import -from /path/legacy.sqlite -to /path/ddbm.db \
+  -guild <discord guild id> [-reset-hour 9] [-dry-run]
+```
+
+`-guild` is required because the legacy coin ledger, token ledger, and Riot
+links predate the per-guild columns the Go schema uses everywhere.
+`-reset-hour` must match `GO_DAILY_RESET_HOUR`: it windows every imported token
+claim, and a mismatch would re-window in-flight limits.
+
+What comes across: guild members, the vanity token ledger, the coin ledger and
+the balances it sums to, settled markets with their bets and settlement lines
+(including League history, which keeps the betting records meaningful), Riot
+account links, role menus with their posted message, alert subscriptions, and
+record holders. What does not: OAuth users (the Go admin UI is session-only),
+stream sessions, sanctions, and Oban jobs.
+
+Two details worth knowing:
+
+- The legacy coin ledger's reference was unique per member; the Go one is
+  unique per guild. Imported entries therefore get a `legacy:<id>:<reason>`
+  reference rather than the old one, and the old reason is preserved inside it.
+- The betting pool was implicit in the Elixir settlement rows and is a real
+  account here. The importer seeds it from the summed pool deltas, so the first
+  Go settlement does not mint coins the pool could have funded.
+
+**Unsettled markets are closed out.** A market that was still taking or holding
+bets has no counterpart once the Elixir app is gone, so the importer credits
+every open stake back and does not import the market. The report names each one
+it called off. Money is conserved either way — nothing is destroyed — and the
+refund is keyed on the bet, so a second run does not pay it twice.
+
+Run it against a copy first, read the report, then run it for real. Because two
+processes sharing one Discord application ID overwrite each other's slash
+commands, the cutover is a hard one: stop the Elixir app before starting the Go
+one.

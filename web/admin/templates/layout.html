@@ -2,5 +2,5 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>{{.Title}}</title>
 <style>body{font:16px system-ui,sans-serif;max-width:56rem;margin:2rem auto;padding:0 1rem}nav{display:flex;gap:1rem;margin-bottom:2rem}form{margin:1rem 0;padding:1rem;border:1px solid #ddd}label{display:block;margin:.5rem 0}input{padding:.4rem}button{padding:.45rem .7rem}.notice{padding:.7rem;background:#effaf0}.error{padding:.7rem;background:#fff0f0}</style>
-</head><body><nav><a href="/admin">Admin</a><a href="/admin/markets">Markets</a>{{if .RiotEnabled}}<a href="/admin/riot">League</a>{{end}}<form method="post" action="/auth/logout"><input type="hidden" name="csrf" value="{{.CSRF}}"><button>Sign out</button></form></nav>{{template "content" .}}</body></html>
+</head><body><nav><a href="/admin">Admin</a><a href="/admin/markets">Markets</a>{{if .RolesEnabled}}<a href="/admin/roles">Role menus</a>{{end}}{{if .RiotEnabled}}<a href="/admin/riot">League</a>{{end}}<form method="post" action="/auth/logout"><input type="hidden" name="csrf" value="{{.CSRF}}"><button>Sign out</button></form></nav>{{template "content" .}}</body></html>
 {{end}}

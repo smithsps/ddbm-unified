@@ -51,6 +51,14 @@ type Config struct {
 	RiotWatchLimit   int
 	RiotPollInterval time.Duration
 
+	// BettingAlertRoleID is granted to members who opt in to betting alerts and
+	// taken back when their opt-in lapses. Empty disables the whole feature.
+	BettingAlertRoleID string
+	// RecordRoleIDs maps a betting record name to the Discord role that marks
+	// its current holder. A record with no configured role is still computed
+	// and shown, it just does not move a role.
+	RecordRoleIDs map[string]string
+
 	// SessionSecret authenticates state and session cookies. It must be a
 	// stable, high-entropy secret shared by every replica.
 	SessionSecret string
@@ -106,6 +114,8 @@ func Load() (Config, error) {
 		RiotQueues:             queues,
 		RiotWatchLimit:         watchLimit,
 		RiotPollInterval:       riotPoll,
+		BettingAlertRoleID:     strings.TrimSpace(os.Getenv("GO_BETTING_ALERT_ROLE_ID")),
+		RecordRoleIDs:          recordRoleIDs(),
 		SessionSecret:          os.Getenv("GO_SESSION_SECRET"),
 		AdminUserIDs:           parseIDs(os.Getenv("GO_ADMIN_USER_IDS")),
 	}
@@ -277,4 +287,21 @@ func parseIDs(raw string) map[string]struct{} {
 		}
 	}
 	return ids
+}
+
+// recordRoleIDs reads one environment variable per betting record. They are
+// separate variables rather than a list so a typo cannot silently shift every
+// record onto the wrong role.
+func recordRoleIDs() map[string]string {
+	out := map[string]string{}
+	for record, key := range map[string]string{
+		"oracle":      "GO_RECORD_ROLE_ORACLE",
+		"hot_hand":    "GO_RECORD_ROLE_HOT_HAND",
+		"high_roller": "GO_RECORD_ROLE_HIGH_ROLLER",
+	} {
+		if value := strings.TrimSpace(os.Getenv(key)); value != "" {
+			out[record] = value
+		}
+	}
+	return out
 }

@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -402,8 +403,8 @@ func TestAMissingResultIsHandedToAHumanAfterTheTimeout(t *testing.T) {
 	}
 	fake.mu.Lock()
 	defer fake.mu.Unlock()
-	if !strings.Contains(fake.board.Content, "/bet resolve") {
-		t.Fatalf("no notice asked anyone to settle it: %q", fake.board.Content)
+	if !slices.ContainsFunc(fake.notices, func(n string) bool { return strings.Contains(n, "/bet resolve") }) {
+		t.Fatalf("no notice asked anyone to settle it: %q", fake.notices)
 	}
 }
 
