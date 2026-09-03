@@ -1,0 +1,383 @@
+package discord
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"strconv"
+	"time"
+
+	"github.com/bwmarrin/discordgo"
+	"github.com/smithsps/ddbm-unified/internal/ports"
+)
+
+// REST is the production ports.Discord implementation. discordgo's REST
+// methods do not take contexts, so every call runs behind a hard caller-side
+// deadline. A timed-out HTTP request can still complete remotely; stable
+// nonces make board creation safe to retry in that case.
+type REST struct {
+	Session       *discordgo.Session
+	ApplicationID string
+	Timeout       time.Duration
+}
+
+func NewREST(session *discordgo.Session, applicationID string) *REST {
+	return &REST{Session: session, ApplicationID: applicationID, Timeout: 15 * time.Second}
+}
+
+func (r *REST) RegisterGuildCommands(ctx context.Context, guildID string, commands []ports.Command) error {
+	_, err := bounded(ctx, r.timeout(), func() ([]*discordgo.ApplicationCommand, error) {
+		return r.Session.ApplicationCommandBulkOverwrite(r.ApplicationID, guildID, discordCommands(commands))
+	})
+	return discordError(err)
+}
+
+func (r *REST) Acknowledge(ctx context.Context, interaction ports.Interaction, response ports.Response) error {
+	_, err := bounded(ctx, r.timeout(), func() (struct{}, error) {
+		return struct{}{}, r.Session.InteractionRespond(discordInteraction(interaction), discordResponse(response))
+	})
+	return discordError(err)
+}
+
+func (r *REST) EditOriginalResponse(ctx context.Context, interaction ports.Interaction, message ports.Message) error {
+	if err := validateMessage(message); err != nil {
+		return err
+	}
+	_, err := bounded(ctx, r.timeout(), func() (*discordgo.Message, error) {
+		return r.Session.InteractionResponseEdit(discordInteraction(interaction), discordWebhookEdit(message))
+	})
+	return discordError(err)
+}
+
+func (r *REST) CreateMessage(ctx context.Context, channelID string, message ports.Message) (ports.MessageRef, error) {
+	if err := validateMessage(message); err != nil {
+		return ports.MessageRef{}, err
+	}
+	created, err := bounded(ctx, r.timeout(), func() (*discordgo.Message, error) {
+		return r.createMessage(channelID, message)
+	})
+	if err != nil {
+		return ports.MessageRef{}, discordError(err)
+	}
+	return ports.MessageRef{ChannelID: channelID, MessageID: created.ID}, nil
+}
+
+func (r *REST) EditMessage(ctx context.Context, ref ports.MessageRef, message ports.Message) error {
+	if err := validateMessage(message); err != nil {
+		return err
+	}
+	_, err := bounded(ctx, r.timeout(), func() (*discordgo.Message, error) {
+		return r.Session.ChannelMessageEditComplex(&discordgo.MessageEdit{
+			ID:         ref.MessageID,
+			Channel:    ref.ChannelID,
+			Content:    stringPtr(message.Content),
+			Embeds:     embedPtr(discordEmbeds(message.Embeds)),
+			Components: componentPtr(discordComponents(message.Components)),
+		})
+	})
+	return discordError(err)
+}
+
+func (r *REST) GetMessage(ctx context.Context, ref ports.MessageRef) (ports.Message, error) {
+	message, err := bounded(ctx, r.timeout(), func() (*discordgo.Message, error) {
+		return r.Session.ChannelMessage(ref.ChannelID, ref.MessageID)
+	})
+	if err != nil {
+		return ports.Message{}, discordError(err)
+	}
+	return portMessage(message), nil
+}
+
+func (r *REST) DeleteMessage(ctx context.Context, ref ports.MessageRef) error {
+	_, err := bounded(ctx, r.timeout(), func() (struct{}, error) {
+		return struct{}{}, r.Session.ChannelMessageDelete(ref.ChannelID, ref.MessageID)
+	})
+	return discordError(err)
+}
+
+func (r *REST) GetGuildMember(ctx context.Context, guildID, userID string) (ports.GuildMember, error) {
+	member, err := bounded(ctx, r.timeout(), func() (*discordgo.Member, error) {
+		return r.Session.GuildMember(guildID, userID)
+	})
+	if err != nil {
+		return ports.GuildMember{}, discordError(err)
+	}
+	result := ports.GuildMember{GuildID: guildID, Nick: member.Nick, Roles: append([]string(nil), member.Roles...)}
+	if member.User != nil {
+		result.User = ports.User{ID: member.User.ID, Username: member.User.Username, DisplayName: member.Nick}
+	}
+	return result, nil
+}
+
+func (r *REST) ListRecentMessages(ctx context.Context, channelID string, limit int) ([]ports.MessageWithRef, error) {
+	if limit <= 0 {
+		return []ports.MessageWithRef{}, nil
+	}
+	if limit > 100 {
+		limit = 100 // Discord's per-request maximum.
+	}
+	messages, err := bounded(ctx, r.timeout(), func() ([]*discordgo.Message, error) {
+		return r.Session.ChannelMessages(channelID, limit, "", "", "")
+	})
+	if err != nil {
+		return nil, discordError(err)
+	}
+	result := make([]ports.MessageWithRef, 0, len(messages))
+	for _, message := range messages {
+		result = append(result, ports.MessageWithRef{
+			Ref:     ports.MessageRef{ChannelID: channelID, MessageID: message.ID},
+			Message: portMessage(message),
+		})
+	}
+	return result, nil
+}
+
+func (r *REST) timeout() time.Duration {
+	if r.Timeout <= 0 {
+		return 15 * time.Second
+	}
+	return r.Timeout
+}
+
+type result[T any] struct {
+	value T
+	err   error
+}
+
+func bounded[T any](ctx context.Context, timeout time.Duration, call func() (T, error)) (T, error) {
+	var zero T
+	if err := ctx.Err(); err != nil {
+		return zero, err
+	}
+	callCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	resultCh := make(chan result[T], 1)
+	go func() {
+		value, err := call()
+		resultCh <- result[T]{value: value, err: err}
+	}()
+	select {
+	case result := <-resultCh:
+		return result.value, result.err
+	case <-callCtx.Done():
+		return zero, callCtx.Err()
+	}
+}
+
+func discordError(err error) error {
+	if err == nil {
+		return nil
+	}
+	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+		return err
+	}
+	var restError *discordgo.RESTError
+	if errors.As(err, &restError) && restError.Response != nil {
+		switch restError.Response.StatusCode {
+		case http.StatusNotFound:
+			return fmt.Errorf("%w: %v", ports.ErrNotFound, err)
+		case http.StatusTooManyRequests:
+			return ports.RateLimitError{RetryAfter: retryAfter(restError.Response)}
+		}
+	}
+	return fmt.Errorf("discord REST: %w", err)
+}
+
+func retryAfter(response *http.Response) time.Duration {
+	seconds, err := strconv.ParseFloat(response.Header.Get("Retry-After"), 64)
+	if err != nil || seconds <= 0 {
+		return 0
+	}
+	return time.Duration(seconds * float64(time.Second))
+}
+
+func validateMessage(message ports.Message) error {
+	if message.Marker == "" {
+		return nil
+	}
+	if message.Nonce == "" {
+		return fmt.Errorf("discord: marked message is missing a stable nonce")
+	}
+	for _, embed := range message.Embeds {
+		if embed.Footer == message.Marker {
+			return nil
+		}
+	}
+	return fmt.Errorf("discord: marker is not present in an embed footer")
+}
+
+func discordInteraction(interaction ports.Interaction) *discordgo.Interaction {
+	return &discordgo.Interaction{
+		ID: interaction.ID, AppID: interaction.ApplicationID, Token: interaction.Token,
+		GuildID: interaction.GuildID, ChannelID: interaction.ChannelID,
+	}
+}
+
+func discordResponse(response ports.Response) *discordgo.InteractionResponse {
+	data := &discordgo.InteractionResponseData{}
+	switch response.Kind {
+	case ports.ResponseMessage:
+		data.Content = response.Message.Content
+		data.Embeds = discordEmbeds(response.Message.Embeds)
+		data.Components = discordComponents(response.Message.Components)
+		if response.Ephemeral {
+			data.Flags = discordgo.MessageFlagsEphemeral
+		}
+		return &discordgo.InteractionResponse{Type: discordgo.InteractionResponseChannelMessageWithSource, Data: data}
+	case ports.ResponseModal:
+		if response.Modal != nil {
+			data.CustomID, data.Title = response.Modal.CustomID, response.Modal.Title
+			data.Components = modalComponents(response.Modal.Inputs)
+		}
+		return &discordgo.InteractionResponse{Type: discordgo.InteractionResponseModal, Data: data}
+	default:
+		if response.Ephemeral {
+			data.Flags = discordgo.MessageFlagsEphemeral
+		}
+		return &discordgo.InteractionResponse{Type: discordgo.InteractionResponseDeferredChannelMessageWithSource, Data: data}
+	}
+}
+
+func discordCommands(commands []ports.Command) []*discordgo.ApplicationCommand {
+	result := make([]*discordgo.ApplicationCommand, 0, len(commands))
+	for _, command := range commands {
+		result = append(result, &discordgo.ApplicationCommand{Name: command.Name, Description: command.Description, Options: discordCommandOptions(command.Options)})
+	}
+	return result
+}
+
+func discordCommandOptions(options []ports.CommandOption) []*discordgo.ApplicationCommandOption {
+	result := make([]*discordgo.ApplicationCommandOption, 0, len(options))
+	for _, option := range options {
+		choices := make([]*discordgo.ApplicationCommandOptionChoice, 0, len(option.Choices))
+		for _, choice := range option.Choices {
+			choices = append(choices, &discordgo.ApplicationCommandOptionChoice{Name: choice.Name, Value: choice.Value})
+		}
+		result = append(result, &discordgo.ApplicationCommandOption{
+			Type: discordOptionKind(option.Kind), Name: option.Name, Description: option.Description,
+			Required: option.Required, Choices: choices, Options: discordCommandOptions(option.Options),
+		})
+	}
+	return result
+}
+
+func discordOptionKind(kind ports.OptionKind) discordgo.ApplicationCommandOptionType {
+	switch kind {
+	case ports.OptionSubcommand:
+		return discordgo.ApplicationCommandOptionSubCommand
+	case ports.OptionInteger:
+		return discordgo.ApplicationCommandOptionInteger
+	case ports.OptionUser:
+		return discordgo.ApplicationCommandOptionUser
+	case ports.OptionBoolean:
+		return discordgo.ApplicationCommandOptionBoolean
+	default:
+		return discordgo.ApplicationCommandOptionString
+	}
+}
+
+// discordgo v0.29 does not expose nonce/enforce_nonce on MessageSend. Send
+// this small, API-compatible payload through its public rate-limit-aware REST
+// request method instead of silently dropping our deduplication key.
+type messageSendWithNonce struct {
+	Content      string                       `json:"content,omitempty"`
+	Embeds       []*discordgo.MessageEmbed    `json:"embeds,omitempty"`
+	Components   []discordgo.MessageComponent `json:"components,omitempty"`
+	Nonce        string                       `json:"nonce,omitempty"`
+	EnforceNonce bool                         `json:"enforce_nonce,omitempty"`
+}
+
+func (r *REST) createMessage(channelID string, message ports.Message) (*discordgo.Message, error) {
+	endpoint := discordgo.EndpointChannelMessages(channelID)
+	payload := messageSendWithNonce{
+		Content: message.Content, Embeds: discordEmbeds(message.Embeds), Components: discordComponents(message.Components),
+		Nonce: message.Nonce, EnforceNonce: message.Nonce != "",
+	}
+	body, err := r.Session.RequestWithBucketID("POST", endpoint, payload, endpoint)
+	if err != nil {
+		return nil, err
+	}
+	created := new(discordgo.Message)
+	if err := json.Unmarshal(body, created); err != nil {
+		return nil, fmt.Errorf("decode Discord create message response: %w", err)
+	}
+	return created, nil
+}
+
+func discordWebhookEdit(message ports.Message) *discordgo.WebhookEdit {
+	return &discordgo.WebhookEdit{Content: stringPtr(message.Content), Embeds: embedPtr(discordEmbeds(message.Embeds)), Components: componentPtr(discordComponents(message.Components))}
+}
+
+func discordEmbeds(embeds []ports.Embed) []*discordgo.MessageEmbed {
+	result := make([]*discordgo.MessageEmbed, 0, len(embeds))
+	for _, embed := range embeds {
+		fields := make([]*discordgo.MessageEmbedField, 0, len(embed.Fields))
+		for _, field := range embed.Fields {
+			fields = append(fields, &discordgo.MessageEmbedField{Name: field.Name, Value: field.Value, Inline: field.Inline})
+		}
+		result = append(result, &discordgo.MessageEmbed{Title: embed.Title, Description: embed.Description, Color: embed.Color, Fields: fields, Footer: &discordgo.MessageEmbedFooter{Text: embed.Footer}})
+	}
+	return result
+}
+
+func discordComponents(components []ports.Component) []discordgo.MessageComponent {
+	if len(components) == 0 {
+		return []discordgo.MessageComponent{}
+	}
+	buttons := make([]discordgo.MessageComponent, 0, len(components))
+	for _, component := range components {
+		buttons = append(buttons, discordgo.Button{Label: component.Label, CustomID: component.CustomID, Style: discordButtonStyle(component.Style), Disabled: component.Disabled})
+	}
+	return []discordgo.MessageComponent{discordgo.ActionsRow{Components: buttons}}
+}
+
+func modalComponents(inputs []ports.TextInput) []discordgo.MessageComponent {
+	result := make([]discordgo.MessageComponent, 0, len(inputs))
+	for _, input := range inputs {
+		style := discordgo.TextInputShort
+		if input.Paragraph {
+			style = discordgo.TextInputParagraph
+		}
+		result = append(result, discordgo.ActionsRow{Components: []discordgo.MessageComponent{discordgo.TextInput{
+			CustomID: input.ID, Label: input.Label, Placeholder: input.Placeholder, Required: input.Required, Style: style, Value: input.Value,
+		}}})
+	}
+	return result
+}
+
+func discordButtonStyle(style ports.ButtonStyle) discordgo.ButtonStyle {
+	switch style {
+	case ports.ButtonSuccess:
+		return discordgo.SuccessButton
+	case ports.ButtonDanger:
+		return discordgo.DangerButton
+	case ports.ButtonSecondary:
+		return discordgo.SecondaryButton
+	default:
+		return discordgo.PrimaryButton
+	}
+}
+
+func portMessage(message *discordgo.Message) ports.Message {
+	result := ports.Message{Content: message.Content, Components: nil}
+	for _, embed := range message.Embeds {
+		portEmbed := ports.Embed{Title: embed.Title, Description: embed.Description, Color: embed.Color}
+		if embed.Footer != nil {
+			portEmbed.Footer = embed.Footer.Text
+			if _, ok := ParseMarketMarker(embed.Footer.Text); ok {
+				result.Marker = embed.Footer.Text
+			}
+		}
+		for _, field := range embed.Fields {
+			portEmbed.Fields = append(portEmbed.Fields, ports.EmbedField{Name: field.Name, Value: field.Value, Inline: field.Inline})
+		}
+		result.Embeds = append(result.Embeds, portEmbed)
+	}
+	return result
+}
+
+func stringPtr(value string) *string                                                { return &value }
+func embedPtr(value []*discordgo.MessageEmbed) *[]*discordgo.MessageEmbed           { return &value }
+func componentPtr(value []discordgo.MessageComponent) *[]discordgo.MessageComponent { return &value }

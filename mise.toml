@@ -1,6 +1,7 @@
 [tools]
 elixir = "latest"
 erlang = "latest"
+go = "1.27"
 node = "24"
 
 # Standard cross-repo task vocabulary: setup / dev / test / check / build / publish.
@@ -21,6 +22,22 @@ run = "mix test"
 [tasks.check]
 description = "Pre-commit gate: compile --warnings-as-errors, format, test"
 run = "mix precommit"
+
+[tasks.go-run]
+description = "Run the Go service (admin UI, /healthz, Discord bot when enabled)"
+run = "go run ./cmd/ddbm"
+
+[tasks.go-test]
+description = "Run the Go test suite"
+run = "go test ./..."
+
+[tasks.go-check]
+description = "Go gate: formatting, vet, and tests"
+run = """
+test -z "$(gofmt -l .)" || { gofmt -l .; echo 'run gofmt -w on the files above'; exit 1; }
+go vet ./...
+go test ./...
+"""
 
 [tasks.build]
 description = "Build the container image with Nix and load+tag it into Podman"

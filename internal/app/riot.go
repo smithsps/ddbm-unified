@@ -1,0 +1,440 @@
+package app
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/smithsps/ddbm-unified/internal/domain"
+	"github.com/smithsps/ddbm-unified/internal/ports"
+	"github.com/smithsps/ddbm-unified/internal/riot"
+	"github.com/smithsps/ddbm-unified/internal/store/sqlite"
+)
+
+// riotResolver and riotConfirmer are the audited actors for an automatically
+// settled market. They are deliberately different: the store refuses a
+// confirmation from whoever called the outcome, and that rule should hold for
+// machine settlement too.
+const (
+	riotResolver  = "riot"
+	riotConfirmer = systemActor
+)
+
+// RiotPoller runs League auto-betting: it opens a market when a watched member
+// starts a game, follows the game until it ends, and settles from the match
+// result. It is nil-safe to omit entirely when no API key is configured.
+type RiotPoller struct {
+	Service *Service
+	API     riot.API
+
+	// Queues are the League queue IDs worth betting on (ranked solo/flex,
+	// normals, clash by default).
+	Queues     []int
+	WatchLimit int
+
+	// DiscoveryInterval paces the per-account spectator poll, TrackingInterval
+	// the "is it still going" poll, and ResultInterval the post-game result
+	// poll.
+	DiscoveryInterval, TrackingInterval, ResultInterval time.Duration
+	// BettingWindow is how long betting stays open after the game starts, and
+	// doubles as the age limit for opening a market at all: a game already
+	// past it is too far along to bet on.
+	BettingWindow time.Duration
+	// RemakeMinimum is the game length below which stakes are refunded.
+	RemakeMinimum time.Duration
+	// ResultTimeout is how long to wait for a result before giving up and
+	// asking a human to settle the market.
+	ResultTimeout time.Duration
+}
+
+// NewRiotPoller applies the defaults ported from the Elixir app.
+func NewRiotPoller(service *Service, api riot.API, queues []int, watchLimit int) *RiotPoller {
+	if len(queues) == 0 {
+		queues = []int{420, 440, 400, 490, 710}
+	}
+	if watchLimit <= 0 {
+		watchLimit = 40
+	}
+	return &RiotPoller{
+		Service: service, API: api, Queues: queues, WatchLimit: watchLimit,
+		DiscoveryInterval: 60 * time.Second,
+		TrackingInterval:  120 * time.Second,
+		ResultInterval:    120 * time.Second,
+		BettingWindow:     5 * time.Minute,
+		RemakeMinimum:     5 * time.Minute,
+		ResultTimeout:     45 * time.Minute,
+	}
+}
+
+// Tick runs one polling cycle in priority order: settle finished games first,
+// then follow live ones, and only then spend rate limit discovering new ones.
+func (p *RiotPoller) Tick(ctx context.Context) error {
+	if p == nil || p.API == nil {
+		return nil
+	}
+	var failures error
+	if err := p.settleFinished(ctx); err != nil {
+		failures = errors.Join(failures, err)
+	}
+	if err := p.trackLive(ctx); err != nil {
+		failures = errors.Join(failures, err)
+	}
+	if err := p.discover(ctx); err != nil {
+		failures = errors.Join(failures, err)
+	}
+	return failures
+}
+
+func (p *RiotPoller) store() Store           { return p.Service.Store }
+func (p *RiotPoller) now() time.Time         { return p.Service.now() }
+func (p *RiotPoller) guild() string          { return p.Service.GuildID }
+func (p *RiotPoller) log(f string, a ...any) { p.Service.log(f, a...) }
+
+// ------------------------------------------------------------- settlement ---
+
+func (p *RiotPoller) settleFinished(ctx context.Context) error {
+	markets, err := p.store().DueRiotMarkets(ctx, sqlite.RiotAwaiting, p.now(), 10)
+	if err != nil {
+		return fmt.Errorf("list Riot markets awaiting a result: %w", err)
+	}
+	var failures error
+	for _, market := range markets {
+		if err := p.settleOne(ctx, market); err != nil {
+			failures = errors.Join(failures, fmt.Errorf("settle %s: %w", market.MarketID, err))
+		}
+	}
+	return failures
+}
+
+func (p *RiotPoller) settleOne(ctx context.Context, tracked sqlite.RiotMarket) error {
+	now := p.now()
+	match, err := p.API.Match(ctx, tracked.MatchID, tracked.RegionalRoute)
+	var limited riot.RateLimitError
+	switch {
+	case errors.As(err, &limited):
+		return p.store().ScheduleRiotPoll(ctx, tracked.MarketID, now.Add(limited.RetryAfter), "rate limited")
+	case errors.Is(err, riot.ErrNotFound):
+		return p.rescheduleOrAbandon(ctx, tracked, "the match has not appeared in the Riot API yet")
+	case err != nil:
+		return p.store().ScheduleRiotPoll(ctx, tracked.MarketID, now.Add(p.ResultInterval), err.Error())
+	}
+	if match.Remake(p.RemakeMinimum) {
+		return p.cancelAsRemake(ctx, tracked)
+	}
+	subjects, err := p.store().RiotMarketSubjects(ctx, tracked.MarketID)
+	if err != nil {
+		return err
+	}
+	puuids := []string{tracked.SubjectPUUID}
+	for _, subject := range subjects {
+		puuids = append(puuids, subject.PUUID)
+	}
+	won, found := match.Result(puuids...)
+	if !found {
+		// The match exists but nobody we track played in it: that is a mis-
+		// attached game, not a late result, so it waits for the same timeout.
+		return p.rescheduleOrAbandon(ctx, tracked, "no tracked member played in the match Riot returned")
+	}
+	side := domain.SideLose
+	if won {
+		side = domain.SideWin
+	}
+	key := "riot:resolve:" + tracked.MatchID
+	err = p.store().ResolveMarket(ctx, domain.ResolveMarketRequest{
+		GuildID: p.guild(), MarketID: tracked.MarketID, ActorID: riotResolver,
+		WinningSide: side, RequestKey: key, Now: now,
+	})
+	if err != nil && !errors.Is(err, sqlite.ErrConflict) {
+		return err
+	}
+	settlements, err := p.store().ConfirmMarket(ctx, domain.ConfirmMarketRequest{
+		GuildID: p.guild(), MarketID: tracked.MarketID, ActorID: riotConfirmer,
+		RequestKey: "riot:confirm:" + tracked.MatchID, Now: now,
+	})
+	if err != nil {
+		// A market a human already settled is not an error worth retrying.
+		if errors.Is(err, sqlite.ErrConflict) {
+			return p.store().AdvanceRiotMarket(ctx, tracked.MarketID, sqlite.RiotSettled, now, time.Time{})
+		}
+		return err
+	}
+	if err := p.store().AdvanceRiotMarket(ctx, tracked.MarketID, sqlite.RiotSettled, now, time.Time{}); err != nil {
+		return err
+	}
+	p.log("settled League market %s (%s): %s", tracked.MarketID, tracked.MatchID, settlementSummary(settlements))
+	return p.Service.ProjectMarket(ctx, tracked.MarketID)
+}
+
+func (p *RiotPoller) cancelAsRemake(ctx context.Context, tracked sqlite.RiotMarket) error {
+	now := p.now()
+	err := p.store().CancelMarket(ctx, domain.CancelMarketRequest{
+		GuildID: p.guild(), MarketID: tracked.MarketID, ActorID: systemActor,
+		RequestKey: "riot:remake:" + tracked.MatchID, Now: now,
+	})
+	if err != nil && !errors.Is(err, sqlite.ErrConflict) {
+		return err
+	}
+	if err := p.store().AdvanceRiotMarket(ctx, tracked.MarketID, sqlite.RiotSettled, now, time.Time{}); err != nil {
+		return err
+	}
+	p.log("refunded League market %s: %s was a remake", tracked.MarketID, tracked.MatchID)
+	return p.Service.ProjectMarket(ctx, tracked.MarketID)
+}
+
+// rescheduleOrAbandon keeps waiting for a result until the timeout, then hands
+// the market to a human rather than guessing an outcome or refunding a game
+// that really happened.
+func (p *RiotPoller) rescheduleOrAbandon(ctx context.Context, tracked sqlite.RiotMarket, reason string) error {
+	now := p.now()
+	anchor := tracked.GameEndedAt
+	if anchor.IsZero() {
+		anchor = tracked.CreatedAt
+	}
+	if !anchor.IsZero() && now.Sub(anchor) < p.ResultTimeout {
+		return p.store().ScheduleRiotPoll(ctx, tracked.MarketID, now.Add(p.ResultInterval), reason)
+	}
+	if err := p.store().AdvanceRiotMarket(ctx, tracked.MarketID, sqlite.RiotAbandoned, now, time.Time{}); err != nil {
+		return err
+	}
+	p.log("gave up on League market %s (%s): %s", tracked.MarketID, tracked.MatchID, reason)
+	p.announceAbandoned(ctx, tracked)
+	return nil
+}
+
+func (p *RiotPoller) announceAbandoned(ctx context.Context, tracked sqlite.RiotMarket) {
+	if p.Service.MarketChannelID == "" {
+		return
+	}
+	market, err := p.store().GetMarket(ctx, p.guild(), tracked.MarketID)
+	title := tracked.MatchID
+	if err == nil {
+		title = market.Title
+	}
+	message := ports.Message{Content: fmt.Sprintf(
+		"No result arrived for **%s** (`%s`). Settle it with `/bet resolve` or refund it with `/bet cancel`.",
+		title, tracked.MarketID)}
+	if _, err := p.Service.Discord.CreateMessage(ctx, p.Service.MarketChannelID, message); err != nil {
+		p.log("could not announce the abandoned market %s: %v", tracked.MarketID, err)
+	}
+}
+
+// --------------------------------------------------------------- tracking ---
+
+func (p *RiotPoller) trackLive(ctx context.Context) error {
+	markets, err := p.store().DueRiotMarkets(ctx, sqlite.RiotWatching, p.now(), 10)
+	if err != nil {
+		return fmt.Errorf("list live Riot markets: %w", err)
+	}
+	var failures error
+	for _, market := range markets {
+		if err := p.trackOne(ctx, market); err != nil {
+			failures = errors.Join(failures, fmt.Errorf("track %s: %w", market.MarketID, err))
+		}
+	}
+	return failures
+}
+
+func (p *RiotPoller) trackOne(ctx context.Context, tracked sqlite.RiotMarket) error {
+	now := p.now()
+	subjects, err := p.store().RiotMarketSubjects(ctx, tracked.MarketID)
+	if err != nil {
+		return err
+	}
+	if len(subjects) == 0 {
+		subjects = []sqlite.RiotSubject{{PUUID: tracked.SubjectPUUID, PlatformID: tracked.PlatformID}}
+	}
+	live, conclusive := false, false
+	var lastErr error
+	for _, subject := range subjects {
+		game, err := p.API.ActiveGame(ctx, subject.PUUID, subject.PlatformID)
+		var limited riot.RateLimitError
+		switch {
+		case errors.As(err, &limited):
+			return p.store().ScheduleRiotPoll(ctx, tracked.MarketID, now.Add(limited.RetryAfter), "rate limited")
+		case errors.Is(err, riot.ErrNotFound):
+			// Not in any game: that is real evidence this one ended.
+			conclusive = true
+		case err != nil:
+			lastErr = err
+		case game.GameID == tracked.GameID:
+			live = true
+		default:
+			// In a different game, so the tracked one is over.
+			conclusive = true
+		}
+		if live {
+			break
+		}
+	}
+	switch {
+	case live:
+		return p.store().RecordTrackingPoll(ctx, tracked.MarketID, 0, now.Add(p.TrackingInterval))
+	case !conclusive:
+		// Every poll failed, so nothing has been learned: retry rather than
+		// count an outage as evidence the game ended.
+		reason := "spectator poll was inconclusive"
+		if lastErr != nil {
+			reason = lastErr.Error()
+		}
+		return p.store().ScheduleRiotPoll(ctx, tracked.MarketID, now.Add(p.TrackingInterval), reason)
+	}
+	misses := tracked.TrackingMisses + 1
+	if misses < 2 {
+		// One miss can be Riot's spectator data lagging; two in a row is a
+		// finished game.
+		return p.store().RecordTrackingPoll(ctx, tracked.MarketID, misses, now.Add(p.TrackingInterval))
+	}
+	if err := p.store().AdvanceRiotMarket(ctx, tracked.MarketID, sqlite.RiotAwaiting, now, now); err != nil {
+		return err
+	}
+	p.log("League game %s ended; awaiting the result", tracked.MatchID)
+	return nil
+}
+
+// -------------------------------------------------------------- discovery ---
+
+func (p *RiotPoller) discover(ctx context.Context) error {
+	now := p.now()
+	watched, err := p.store().ListRiotAccounts(ctx, p.guild())
+	if err != nil {
+		return fmt.Errorf("list Riot accounts: %w", err)
+	}
+	index := map[string]sqlite.RiotAccount{}
+	for _, account := range watched {
+		if account.AutoWatch {
+			index[account.PUUID] = account
+		}
+	}
+	due, err := p.store().DueRiotAccounts(ctx, p.guild(), now, p.WatchLimit)
+	if err != nil {
+		return fmt.Errorf("list due Riot accounts: %w", err)
+	}
+	var failures error
+	for _, account := range due {
+		game, err := p.API.ActiveGame(ctx, account.PUUID, account.PlatformID)
+		var limited riot.RateLimitError
+		switch {
+		case errors.As(err, &limited):
+			if err := p.store().DeferRiotAccount(ctx, p.guild(), account.PUUID, now.Add(limited.RetryAfter)); err != nil {
+				failures = errors.Join(failures, err)
+			}
+			// One rate limit applies to every account, so stop this pass.
+			return failures
+		case errors.Is(err, riot.ErrNotFound):
+			err = p.store().RecordRiotPoll(ctx, p.guild(), account.PUUID, "idle", "", now, now.Add(p.DiscoveryInterval))
+			if err != nil {
+				failures = errors.Join(failures, err)
+			}
+		case err != nil:
+			if err := p.store().RecordRiotPoll(ctx, p.guild(), account.PUUID, "error", err.Error(), now, now.Add(p.DiscoveryInterval)); err != nil {
+				failures = errors.Join(failures, err)
+			}
+		default:
+			if err := p.store().RecordRiotPoll(ctx, p.guild(), account.PUUID, "live", "", now, now.Add(p.DiscoveryInterval)); err != nil {
+				failures = errors.Join(failures, err)
+			}
+			if err := p.maybeOpenMarket(ctx, game, index); err != nil {
+				failures = errors.Join(failures, fmt.Errorf("open market for %s: %w", game.MatchID, err))
+			}
+		}
+	}
+	return failures
+}
+
+// maybeOpenMarket applies the rules for whether a live game is worth a market:
+// a bettable queue, still early enough to bet on, at least one tracked member
+// in it, and nobody tracked on both teams.
+func (p *RiotPoller) maybeOpenMarket(ctx context.Context, game riot.LiveGame, index map[string]sqlite.RiotAccount) error {
+	now := p.now()
+	if !p.queueAllowed(game.QueueID) || game.StartedAt.IsZero() {
+		return nil
+	}
+	if !now.Before(game.StartedAt.Add(p.BettingWindow)) {
+		return nil
+	}
+	subjects := []sqlite.RiotSubject{}
+	teams := map[int]bool{}
+	seen := map[string]bool{}
+	for _, participant := range game.Participants {
+		account, ok := index[participant.PUUID]
+		if !ok || seen[account.DiscordUserID] {
+			continue
+		}
+		seen[account.DiscordUserID] = true
+		teams[participant.TeamID] = true
+		subjects = append(subjects, sqlite.RiotSubject{
+			PUUID: account.PUUID, DiscordUserID: account.DiscordUserID,
+			DisplayName: accountName(account), PlatformID: account.PlatformID, TeamID: participant.TeamID,
+		})
+	}
+	if len(subjects) == 0 {
+		return nil
+	}
+	if len(teams) > 1 {
+		p.log("skipping League game %s: tracked members are on opposing teams", game.MatchID)
+		return nil
+	}
+	marketID := "lol-" + game.MatchID
+	market := domain.Market{
+		ID: marketID, GuildID: p.guild(), Title: "Will " + subjectNames(subjects) + " win?",
+		CreatedBy: systemActor, SubjectID: subjects[0].DiscordUserID,
+		WinLabel: "Win", LoseLabel: "Loss",
+		LocksAt: game.StartedAt.Add(p.BettingWindow),
+	}
+	err := p.store().CreateRiotMarket(ctx, domain.CreateMarketRequest{
+		Market: market, ActorID: systemActor, RequestKey: "riot:open:" + game.MatchID, Now: now,
+	}, sqlite.RiotMarket{
+		GameID: game.GameID, MatchID: game.MatchID, PlatformID: game.PlatformID,
+		RegionalRoute: riot.RegionalRoute(game.PlatformID), SubjectPUUID: subjects[0].PUUID,
+		GameStartedAt: game.StartedAt, NextPollAt: now.Add(p.TrackingInterval),
+	}, subjects)
+	if errors.Is(err, sqlite.ErrConflict) {
+		return nil // Another pass already opened this game.
+	}
+	if err != nil {
+		return err
+	}
+	if err := p.Service.registerBoard(ctx, marketID, now); err != nil {
+		return err
+	}
+	p.log("opened League market %s for %s", marketID, game.MatchID)
+	return p.Service.ProjectMarket(ctx, marketID)
+}
+
+func (p *RiotPoller) queueAllowed(queueID int) bool {
+	for _, allowed := range p.Queues {
+		if allowed == queueID {
+			return true
+		}
+	}
+	return false
+}
+
+func accountName(a sqlite.RiotAccount) string {
+	if a.DisplayName != "" {
+		return a.DisplayName
+	}
+	if a.GameName != "" {
+		return a.GameName
+	}
+	return a.DiscordUserID
+}
+
+func subjectNames(subjects []sqlite.RiotSubject) string {
+	names := make([]string, 0, len(subjects))
+	for _, subject := range subjects {
+		names = append(names, subject.DisplayName)
+	}
+	switch len(names) {
+	case 0:
+		return "they"
+	case 1:
+		return names[0]
+	case 2:
+		return names[0] + " & " + names[1]
+	default:
+		return strings.Join(names[:len(names)-1], ", ") + " & " + names[len(names)-1]
+	}
+}

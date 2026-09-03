@@ -1,0 +1,2 @@
+{{define "markets"}}{{template "layout" .}}{{end}}
+{{define "content"}}<main><h1>Markets</h1>{{if .Error}}<p class="error">{{.Error}}</p>{{end}}<table><thead><tr><th>ID</th><th>Status</th><th>Updated</th></tr></thead><tbody>{{range .Markets}}<tr><td>{{.ID}}</td><td>{{.Status}}</td><td>{{.UpdatedAt}}</td></tr>{{else}}<tr><td colspan="3">No markets found.</td></tr>{{end}}</tbody></table></main>{{end}}

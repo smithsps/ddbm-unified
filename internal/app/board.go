@@ -1,0 +1,150 @@
+package app
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/smithsps/ddbm-unified/internal/discord"
+	"github.com/smithsps/ddbm-unified/internal/domain"
+	"github.com/smithsps/ddbm-unified/internal/ports"
+	"github.com/smithsps/ddbm-unified/internal/store/sqlite"
+)
+
+// projectionBackoff is deliberately coarse. A board that cannot be published
+// is a Discord problem, and retrying it faster does not fix Discord.
+func projectionBackoff(attempt int) time.Duration {
+	d := time.Duration(1<<min(attempt, 6)) * 30 * time.Second
+	if d > 30*time.Minute {
+		d = 30 * time.Minute
+	}
+	return d
+}
+
+// registerBoard records where a new market's board will live. The nonce is
+// generated once, here, and every later button on that board carries it.
+func (s *Service) registerBoard(ctx context.Context, marketID string, at time.Time) error {
+	nonce, err := discord.NewMarketNonce()
+	if err != nil {
+		return err
+	}
+	return s.Store.ClaimMarketProjection(ctx, sqlite.MarketProjection{
+		MarketID: marketID, ChannelID: s.MarketChannelID, Nonce: nonce, DesiredRevision: 1,
+	}, at)
+}
+
+// ProjectMarket publishes the current state of one market to its Discord
+// board, creating the message the first time and editing it afterwards. It is
+// safe to call repeatedly: the stored applied revision and the create nonce
+// make a duplicate post impossible.
+func (s *Service) ProjectMarket(ctx context.Context, marketID string) error {
+	projection, err := s.Store.GetMarketProjection(ctx, marketID)
+	if err != nil {
+		return err
+	}
+	market, err := s.Store.GetMarket(ctx, s.GuildID, marketID)
+	if err != nil {
+		return err
+	}
+	win, lose, bettors, err := s.Store.MarketTotals(ctx, marketID)
+	if err != nil {
+		return err
+	}
+	identity := discord.MarketIdentity{MarketID: marketID, Nonce: projection.Nonce}
+	board := discord.MarketBoard{
+		Identity:      identity,
+		Title:         market.Title,
+		FirstLabel:    market.WinLabel,
+		SecondLabel:   market.LoseLabel,
+		FirstStake:    win,
+		SecondStake:   lose,
+		State:         discord.MarketState(market.State),
+		LocksAt:       market.LocksAt,
+		ResolvedSide:  sideLabel(market, market.WinningSide),
+		BettorSummary: bettorSummary(bettors, marketID),
+	}
+	boards := discord.MarketBoards{Discord: s.Discord}
+	now := s.now()
+	updated := projection
+	if projection.MessageID == "" {
+		ref, createErr := boards.Create(ctx, projection.ChannelID, board)
+		if createErr != nil {
+			return s.failProjection(ctx, projection, createErr, now)
+		}
+		updated.MessageID = ref.MessageID
+	} else {
+		ref := ports.MessageRef{ChannelID: projection.ChannelID, MessageID: projection.MessageID}
+		if editErr := boards.Edit(ctx, ref, board); editErr != nil {
+			// A board that Discord no longer has is republished on the next
+			// pass rather than retried forever against a dead message ID.
+			if errors.Is(editErr, ports.ErrNotFound) {
+				if resetErr := s.Store.ResetProjection(ctx, marketID, now); resetErr != nil {
+					return resetErr
+				}
+				return editErr
+			}
+			return s.failProjection(ctx, projection, editErr, now)
+		}
+	}
+	updated.Status = "ok"
+	updated.LastError = ""
+	updated.Attempt = 0
+	updated.AppliedRevision = market.Revision
+	updated.NextRetryAt = time.Time{}
+	return s.Store.UpdateMarketProjection(ctx, updated, now)
+}
+
+func (s *Service) failProjection(ctx context.Context, p sqlite.MarketProjection, cause error, at time.Time) error {
+	p.Attempt++
+	p.Status = "error"
+	p.LastError = cause.Error()
+	p.NextRetryAt = at.Add(projectionBackoff(p.Attempt))
+	if err := s.Store.UpdateMarketProjection(ctx, p, at); err != nil {
+		return err
+	}
+	return cause
+}
+
+// Reconcile is the whole background loop: lock markets whose time has come,
+// then push every board that is missing or behind. It replaces the Elixir
+// app's job framework for this reduced scope.
+func (s *Service) Reconcile(ctx context.Context) error {
+	now := s.now()
+	locked, err := s.Store.LockDueMarkets(ctx, s.GuildID, now)
+	if err != nil {
+		return fmt.Errorf("lock due markets: %w", err)
+	}
+	if locked > 0 {
+		s.log("locked %d market(s) whose betting window closed", locked)
+	}
+	pending, err := s.Store.PendingProjections(ctx, s.GuildID, now, 25)
+	if err != nil {
+		return fmt.Errorf("list pending market boards: %w", err)
+	}
+	var failures error
+	for _, p := range pending {
+		if err := s.ProjectMarket(ctx, p.MarketID); err != nil {
+			failures = errors.Join(failures, fmt.Errorf("project market %s: %w", p.MarketID, err))
+		}
+	}
+	return failures
+}
+
+func sideLabel(m domain.Market, side string) string {
+	switch side {
+	case domain.SideWin:
+		return m.WinLabel
+	case domain.SideLose:
+		return m.LoseLabel
+	default:
+		return ""
+	}
+}
+
+func bettorSummary(bettors int, marketID string) string {
+	if bettors == 0 {
+		return "No bets yet — market `" + marketID + "`"
+	}
+	return fmt.Sprintf("%d bettor(s) — market `%s`", bettors, marketID)
+}

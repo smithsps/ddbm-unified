@@ -1,0 +1,42 @@
+{{define "riot"}}{{template "layout" .}}{{end}}
+{{define "content"}}<main>
+<h1>League accounts</h1>
+{{if .Notice}}<p class="notice">{{.Notice}}</p>{{end}}
+{{if .Error}}<p class="error">{{.Error}}</p>{{end}}
+<p>Watched accounts are polled for live games. A game in a bettable queue opens a market automatically.</p>
+<table><thead><tr><th>Member</th><th>Riot ID</th><th>Platform</th><th>Watching</th><th>Status</th><th></th></tr></thead><tbody>
+{{range .RiotAccounts}}
+<tr>
+  <td>{{if .DisplayName}}{{.DisplayName}}{{else}}{{.DiscordUserID}}{{end}}</td>
+  <td>{{.RiotID}}</td>
+  <td>{{.Platform}}</td>
+  <td>{{if .AutoWatch}}yes{{else}}no{{end}}</td>
+  <td>{{.Status}}{{if .LastError}} — {{.LastError}}{{end}}</td>
+  <td>
+    <form method="post" action="/admin/riot/watch">
+      <input type="hidden" name="csrf" value="{{$.CSRF}}">
+      <input type="hidden" name="puuid" value="{{.PUUID}}">
+      <input type="hidden" name="watch" value="{{if .AutoWatch}}0{{else}}1{{end}}">
+      <button>{{if .AutoWatch}}Stop watching{{else}}Watch{{end}}</button>
+    </form>
+    <form method="post" action="/admin/riot/unlink">
+      <input type="hidden" name="csrf" value="{{$.CSRF}}">
+      <input type="hidden" name="puuid" value="{{.PUUID}}">
+      <button>Unlink</button>
+    </form>
+  </td>
+</tr>
+{{else}}
+<tr><td colspan="6">No League accounts linked yet.</td></tr>
+{{end}}
+</tbody></table>
+
+<form method="post" action="/admin/riot/link">
+  <h2>Link an account</h2>
+  <input type="hidden" name="csrf" value="{{.CSRF}}">
+  <label>Discord user ID <input name="discord_user_id" required></label>
+  <label>Riot ID <input name="riot_id" placeholder="Name#TAG" required></label>
+  <label>Platform <select name="platform">{{range .Platforms}}<option value="{{.}}">{{.}}</option>{{end}}</select></label>
+  <button>Link account</button>
+</form>
+</main>{{end}}
