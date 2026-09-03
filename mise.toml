@@ -1,47 +1,32 @@
 [tools]
-elixir = "latest"
-erlang = "latest"
 go = "1.27"
-node = "24"
 
 # Standard cross-repo task vocabulary: setup / dev / test / check / build / publish.
 # Same verbs in every repo; recipes delegate to the native toolchain.
 
 [tasks.setup]
-description = "Install deps, create+migrate+seed DB, build assets"
-run = "mix setup"
+description = "Download Go module dependencies"
+run = "go mod download"
 
 [tasks.dev]
-description = "Run the Phoenix dev server (also starts the Discord bot if DISCORD_TOKEN set)"
-run = "mix phx.server"
+description = "Run the service: admin UI, /healthz, and the Discord bot when enabled"
+run = "go run ./cmd/ddbm"
 
 [tasks.test]
 description = "Run the test suite"
-run = "mix test"
-
-[tasks.check]
-description = "Pre-commit gate: compile --warnings-as-errors, format, test"
-run = "mix precommit"
-
-[tasks.go-run]
-description = "Run the Go service (admin UI, /healthz, Discord bot when enabled)"
-run = "go run ./cmd/ddbm"
-
-[tasks.go-import]
-description = "Import a legacy Elixir database into the Go schema"
-run = "go run ./cmd/ddbm-import"
-
-[tasks.go-test]
-description = "Run the Go test suite"
 run = "go test ./..."
 
-[tasks.go-check]
-description = "Go gate: formatting, vet, and tests"
+[tasks.check]
+description = "Pre-commit gate: formatting, vet, and tests"
 run = """
 test -z "$(gofmt -l .)" || { gofmt -l .; echo 'run gofmt -w on the files above'; exit 1; }
 go vet ./...
 go test ./...
 """
+
+[tasks.import]
+description = "Import a legacy Elixir database into the Go schema"
+run = "go run ./cmd/ddbm-import"
 
 [tasks.build]
 description = "Build the container image with Nix and load+tag it into Podman"

@@ -1,5 +1,5 @@
 {
-  description = "DDBM Unified - Umbrella Project";
+  description = "DDBM - Discord community bot: vanity tokens, a coin economy, and League match betting";
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-25.11";
@@ -10,163 +10,67 @@
     flake-utils.lib.eachDefaultSystem (system:
       let
         pkgs = import nixpkgs { inherit system; };
-
-        mixNixDeps = pkgs.callPackages ./deps.nix {
-          overrides = (final: prev: {
-            nostrum = prev.nostrum.overrideAttrs (old: {
-              postPatch = ''
-                substituteInPlace mix.exs \
-                  --replace-quiet 'compilers: Mix.compilers() ++ [:appup],' 'compilers: Mix.compilers(),'
-              '';
-            });
-
-            # Provide Nix-managed tailwindcss and esbuild binary to avoid downloads
-            tailwind = prev.tailwind.overrideAttrs (old: {
-              postInstall = (old.postInstall or "") + ''
-                mkdir -p $out/bin
-                ln -sf ${pkgs.tailwindcss_4}/bin/tailwindcss $out/bin/tailwindcss
-              '';
-            });
-            esbuild = prev.esbuild.overrideAttrs (old: {
-              postInstall = (old.postInstall or "") + ''
-                mkdir -p $out/bin
-                ln -sf ${pkgs.esbuild}/bin/esbuild $out/bin/esbuild
-              '';
-            });
-
-            # Provide SQLite library and skip artifact downloads
-            exqlite = prev.exqlite.overrideAttrs (old: {
-              buildInputs = (old.buildInputs or []) ++ [ pkgs.sqlite ];
-              # Skip downloading pre-compiled binaries and compile from source
-              preConfigure = (old.preConfigure or "") + ''
-                export EXQLITE_SKIP_DOWNLOAD_NIFS=1
-                export HOME=$(mktemp -d)
-              '';
-            });
-          });
-        };
       in
       {
-        packages.default = pkgs.beamPackages.mixRelease {
-          inherit mixNixDeps;
+        # Both commands ship in one derivation: the importer is a cutover tool
+        # that has to run against the same schema the service migrates to, so
+        # building them apart invites a version skew nobody would notice.
+        packages.default = pkgs.buildGoModule {
           pname = "ddbm";
           version = "0.1.0";
           src = ./.;
+          vendorHash = "sha256-FDe0/uTjPP8Inr1MkBJ/u7jJcq9sDNimp1sSk89OzWo=";
+          subPackages = [ "cmd/ddbm" "cmd/ddbm-import" ];
 
-          # Ensure all Nix-built dependencies are available in deps/
-          postConfigure = ''
-            # Create deps directory and populate with all Nix-built dependencies
-            echo "Setting up Nix-built dependencies..."
-            rm -rf deps
-            mkdir -p deps
-            ${pkgs.lib.concatMapStringsSep "\n" (dep: ''
-              depName="${dep}"
-              # Nix BEAM packages are structured as /nix/store/.../lib/erlang/lib/<name>-<version>
-              # We need to find the actual versioned directory
-              storePath="${mixNixDeps.${dep}}"
-              if [ -d "$storePath/lib/erlang/lib" ]; then
-                # This is a properly structured BEAM package
-                depPath=$(find "$storePath/lib/erlang/lib" -maxdepth 1 -name "${dep}-*" -type d | head -1)
-                if [ -n "$depPath" ] && [ -d "$depPath" ]; then
-                  echo "Linking $depName from $depPath"
-                  ln -sfn "$depPath" "deps/$depName"
-                else
-                  echo "Warning: Could not find versioned dir for dependency: $depName in $storePath/lib/erlang/lib"
-                fi
-              elif [ -d "$storePath" ]; then
-                # Direct store path (like heroicons from git)
-                echo "Linking $depName directly from $storePath"
-                ln -sfn "$storePath" "deps/$depName"
-              else
-                echo "Warning: Could not find dependency: $depName at $storePath"
-              fi
-            '') (builtins.attrNames mixNixDeps)}
-          '';
+          # The SQLite driver is modernc's pure-Go port, so the binary is
+          # static and can live in a scratch image.
+          env.CGO_ENABLED = 0;
+          ldflags = [ "-s" "-w" ];
 
-          postBuild = ''
-            # Link dependencies with overridden binaries for the build
-            # Use -n flag to treat symlink destinations as normal files
-            ln -sfnv ${mixNixDeps.heroicons} deps/heroicons
-            ln -sfnv ${mixNixDeps.tailwind} deps/tailwind
-            ln -sfnv ${mixNixDeps.esbuild} deps/esbuild
-
-            # Create node_modules in assets directory for esbuild to find Phoenix JS packages
-            echo "Setting up node_modules for esbuild..."
-            mkdir -p apps/ddbm_web/assets/node_modules
-
-            # Symlink Phoenix JavaScript packages from Nix store src directories
-            # Nix BEAM packages have package.json in the src/ subdirectory
-            ln -sfn ${mixNixDeps.phoenix}/src apps/ddbm_web/assets/node_modules/phoenix
-            ln -sfn ${mixNixDeps.phoenix_html}/src apps/ddbm_web/assets/node_modules/phoenix_html
-            ln -sfn ${mixNixDeps.phoenix_live_view}/src apps/ddbm_web/assets/node_modules/phoenix_live_view
-
-            # Also need morphdom dependency for phoenix_live_view
-            # Extract it from the phoenix_live_view source assets if it exists
-            if [ -d "${mixNixDeps.phoenix_live_view}/src/assets/node_modules/morphdom" ]; then
-              ln -sfn ${mixNixDeps.phoenix_live_view}/src/assets/node_modules/morphdom apps/ddbm_web/assets/node_modules/morphdom
-            fi
-
-
-            # Build assets using Nix-provided tailwind and esbuild
-            mix do \
-              app.config --no-deps-check --no-compile, \
-              assets.deploy --no-deps-check
-          '';
-
-          # Override installPhase to work around Mix dependency validation
-          installPhase = ''
-            runHook preInstall
-
-            echo "Building release with Nix-provided dependencies..."
-
-            # Force Mix to load dependency paths without validation
-            # then build the release
-            mix do deps.loadpaths --no-deps-check, release --path "$out" --overwrite
-
-            runHook postInstall
-          '';
+          meta = {
+            description = "DDBM Discord bot and admin server";
+            mainProgram = "ddbm";
+          };
         };
+
         packages.dockerImage =
           let
             ddbmPkg = self.packages.${system}.default;
-            startScript = pkgs.writeShellScript "ddbm-start" ''
-              set -e
-              ${ddbmPkg}/bin/ddbm eval "Ddbm.Release.migrate()"
-              exec ${ddbmPkg}/bin/ddbm start
-            '';
           in
           pkgs.dockerTools.buildLayeredImage {
             name = "ddbm";
             tag = "latest";
-            contents = [
-              ddbmPkg
-              pkgs.bash
-              pkgs.coreutils
-              pkgs.cacert
-            ];
+            # curl is here only for the healthcheck; cacert is needed to reach
+            # Discord and Riot over TLS.
+            contents = [ ddbmPkg pkgs.cacert pkgs.curl ];
             fakeRootCommands = ''
-              mkdir -p /bin /tmp /tmp/ddbm /data /etc/ssl/certs
-              ln -sf ${pkgs.bash}/bin/bash /bin/sh
-              ln -sf ${pkgs.bash}/bin/bash /bin/bash
-              # Erlang/OTP's OS CA loader checks the Debian-style filename,
-              # while Nix's cacert package exposes ca-bundle.crt.
-              ln -sf ${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt /etc/ssl/certs/ca-certificates.crt
+              mkdir -p /data /tmp
               chmod 1777 /tmp
             '';
             enableFakechroot = true;
             config = {
-              Cmd = [ "${startScript}" ];
+              Cmd = [ "${ddbmPkg}/bin/ddbm" ];
               Env = [
-                "PHX_SERVER=true"
-                "PORT=4000"
-                "DATABASE_PATH=/data/ddbm.db"
-                "RELEASE_TMP=/tmp/ddbm"
+                "GO_HTTP_ADDR=:8080"
+                "GO_DATABASE_PATH=/data/ddbm.db"
+                "SSL_CERT_FILE=${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt"
               ];
               Labels = {
                 "org.opencontainers.image.revision" = self.rev or self.dirtyRev or "unknown";
               };
+              Healthcheck = {
+                Test = [ "CMD" "curl" "-fsS" "http://localhost:8080/healthz" ];
+                Interval = "30s";
+                Timeout = "5s";
+                StartPeriod = "30s";
+                Retries = 5;
+              };
             };
           };
+
+        devShells.default = pkgs.mkShell {
+          packages = [ pkgs.go pkgs.gopls pkgs.gotools pkgs.sqlite ];
+        };
       }
     );
 }

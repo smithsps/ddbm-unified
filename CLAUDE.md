@@ -4,113 +4,161 @@ Guidance for Claude Code when working in this repository.
 
 ## What this is
 
-DDBM is a Discord community app for a friend group: members earn and gift **vanity tokens** (carry/leader/streamer/toxic), the bot tracks who is streaming, and a **coin economy with match betting** lets members wager on League games (auto-resolved via the Riot API) and one-off prop bets. Users log in to the web UI with Discord OAuth; a Nostrum bot handles slash commands and gateway events in the guild.
+DDBM is a Discord community app for a friend group: members earn and gift
+**vanity tokens** (carry/leader/streamer/toxic), a **coin economy with match
+betting** lets them wager on League games (auto-resolved via the Riot API) and
+one-off prop bets, **role menus** let them pick their own roles, and a small web
+admin surface sits behind Discord OAuth.
+
+Go 1.24 (toolchain pinned to 1.27 in `mise.toml`), SQLite via `modernc.org/sqlite`
+(pure Go, no cgo), `bwmarrin/discordgo`, `go-chi/chi`, `log/slog`,
+`html/template`, and `embed`. One binary runs the bot, the reconciliation loop,
+and the admin server.
+
+This repository previously held a Phoenix umbrella app. It was removed in favour
+of this rewrite; the Elixir tree is in git history, and `cmd/ddbm-import` copies
+a legacy Elixir database into the Go schema.
 
 ## Architecture
 
-Phoenix 1.8 umbrella, SQLite (`ecto_sqlite3`), Bandit HTTP server, Oban (`Oban.Engines.Lite`) for jobs.
+Ports and adapters. The direction of every import is inward.
 
-- **`apps/ddbm`** — all business logic and schemas. Contexts: `Ddbm.Accounts` (OAuth users), `Ddbm.Tokens` (vanity token ledger + rate limits), `Ddbm.Discord` (member cache, stream sessions). Oban workers in `lib/ddbm/workers/`. `Ddbm.Repo` lives here.
-- **`apps/ddbm_web`** — LiveViews (`dashboard`, `leaderboard`, `log`, `give`, `admin`), Ueberauth Discord OAuth (`AuthController`), auth plugs + `DdbmWeb.UserAuth` on_mount hooks.
-- **`apps/ddbm_discord`** — Nostrum bot. `Consumer` handles gateway events (interactions, member updates, presence/stream tracking), `CommandSyncer` registers slash commands, command modules in `lib/ddbm_discord/commands/`.
+- **`internal/domain`** — pure rules, no I/O: vanity limits and day/week
+  windows, the legacy payout algorithm, the betting-record calculation.
+- **`internal/store/sqlite`** — the only SQL. Writers are serialized behind a
+  process mutex and start with `BEGIN IMMEDIATE`.
+- **`internal/ports`** — the Discord and Clock boundaries. **No discordgo types
+  here**: that is what lets the whole application layer be tested without a
+  gateway.
+- **`internal/app`** — the application layer. Implements `ports.Handler`, owns
+  the reconciliation loop and the Discord projections. No SQL, no discordgo.
+- **`internal/discord`** — the discordgo adapter: dispatcher, REST, command
+  definitions, and the pure board/menu renderers.
+- **`internal/riot`**, **`internal/httpadmin`**, **`internal/importer`**,
+  **`internal/config`** — the Riot client, the admin HTTP surface, the legacy
+  importer, and configuration.
+- **`cmd/ddbm`** is the composition root; **`cmd/ddbm-import`** is the cutover
+  tool.
 
-New context modules and schemas go in `ddbm`; both other apps depend on it and must share logic through it (never duplicate rules in web/bot layers).
+New rules go in `internal/domain` when they are pure and in `internal/app`
+otherwise. Never put logic in the discordgo or HTTP adapters.
 
 ### Domain rules worth knowing
 
-- **Vanity tokens are minted on give** — the sender is never debited. Balances are computed by summing the append-only `transactions` table. Token types and their daily/weekly give-limits are hardcoded in `Ddbm.Tokens.Token`.
-- **The economy "day" resets at 11:00 UTC** (3 AM PST, fixed, ignores DST — intentional). Always use `Ddbm.Tokens.beginning_of_day/1` / `beginning_of_week/1` for day-boundary logic; never `Date.utc_today/0`.
-- **Discord IDs are stored as strings** in every schema (`user_id`, `discord_id`, `guild_id`). Nostrum hands you integers — convert with `to_string/1` at the context boundary.
-- Member display names/avatars come from `Ddbm.Discord.MemberCache` (ETS, DB fallback); a weekly Oban cron re-syncs guild members.
-- Presence-based stream tracking: gateway activity maps only contain keys Discord sent — use `Map.get/2`, never dot-access, for optional activity fields.
-- Admin = Discord ID present in the `ADMIN_DISCORD_IDS` CSV (`Application.get_env(:ddbm_web, :admin_discord_ids)`).
+- **Vanity tokens are minted on give** — the sender is never debited. Limits are
+  hardcoded in `domain.VanityType.Limit`.
+- **The economy day resets at `GO_DAILY_RESET_HOUR` (09:00 UTC by default)**;
+  weekly windows start Monday at the same hour. Always use
+  `domain.WindowStart`. Read the hour from the store (`Store.ResetHour`) so the
+  service and the windows it writes cannot drift. The legacy Elixir app used
+  11:00 UTC.
+- **The coin ledger is append-only**, enforced by SQLite triggers. Balances are
+  a cached column that only moves inside the same transaction as its ledger
+  row, and `coin_accounts.balance` has a non-negative check.
+- **Idempotency is structural**: `UNIQUE(request_key)` on the ledger and
+  `UNIQUE(guild_id,reason,ref)` mean a retried interaction cannot double-pay.
+  Give every write a deterministic request key.
+- **Nobody confirms their own resolution.** A market goes
+  open → locked → pending_confirmation → resolved, and the confirmer must
+  differ from the resolver. The Riot poller uses two distinct actors (`riot`
+  resolves, `system` confirms) so the rule still holds.
+- **Discord IDs are strings** everywhere.
+- **A custom ID is user-supplied data.** Every board and menu carries a nonce
+  generated once and stored; a button whose nonce does not match is inert. A
+  role toggle additionally checks the role is actually on that menu.
+- **Betting records only count markets the Riot poller resolved by itself** —
+  never props, never admin resolutions.
 
 ## Setup and environment
 
-Secrets load from `.env` at the repo root via **dotenvy** in `config/runtime.exs` (dev/test only). In prod the container reads real env vars, injected from sops-encrypted secrets in `~/homelab` (see Deploy below). Gotcha: dotenvy crashes on any line without `=` — a malformed `.env` prevents the app from booting at all.
+Toolchain from [mise](https://mise.jdx.dev) (`direnv allow`, or `mise install`).
+`nix develop` also gives a Go shell. Local secrets live in `.env`
+(see `.env.example`); production values come from sops-encrypted secrets in
+`~/homelab`.
 
-Required variables: `DISCORD_TOKEN`, `DISCORD_APP_ID`, `DISCORD_GUILD_ID`, `DISCORD_BOT_CHANNEL`, `DISCORD_OAUTH_CLIENT_ID`, `DISCORD_OAUTH_CLIENT_SECRET`, `SECRET_KEY_BASE`, `ADMIN_DISCORD_IDS`; prod also needs `DATABASE_PATH`. Betting adds `DISCORD_BETTING_CHANNEL`, `RIOT_API_KEY`, and optional `RIOT_BETTING_QUEUES` / `RIOT_AUTO_WATCH_LIMIT`.
+`DISCORD_BOT_TOKEN` is required even with the gateway disabled: admin
+authorization checks guild membership through the bot REST API, and the process
+refuses to start without it.
 
-The bot connects to the real guild whenever `DISCORD_TOKEN` is set (`config :ddbm_discord, start_bot` in `runtime.exs`) — including from `mix phx.server` in dev. Be deliberate about anything that sends messages to the guild.
+**The bot connects to the real guild whenever `GO_GATEWAY_ENABLED=true`.** Be
+deliberate about anything that posts to the guild. Never run two processes
+against one Discord application ID: command registration is a bulk overwrite, so
+whichever starts last wipes the other's slash commands.
 
-### Nix
-
-Builds are reproducible via Nix; `deps.nix` is auto-generated (`deps_nix` package, wired into the `mix deps.get` alias). `flake.nix` injects Nix-provided `tailwindcss`/`esbuild` binaries into the Mix dep directories so builds never download binaries. Use `direnv allow` or `nix develop` for the dev shell. After updating Mix deps, `deps.nix` regenerates automatically — don't edit it by hand.
+Full configuration reference: `docs/go-operations.md`.
 
 ## Commands
 
 ```bash
-mix setup                 # install deps, create+migrate+seed DB, build assets
-mix phx.server            # dev server (also starts the Discord bot if DISCORD_TOKEN set)
-mix test                  # all tests
-mix test path/to/test.exs # one file
-mix test --failed         # re-run failures
-mix precommit             # compile --warnings-as-errors, format, test — run before finishing any task
-mix ecto.migrate
-mix ecto.reset            # drop, create, migrate, seed
-mix assets.build          # dev CSS/JS
-MIX_ENV=prod mix release  # self-contained release + tarball in _build/prod/
+mise run dev              # bot + admin UI on :8080
+mise run check            # gofmt, go vet, go test — run before finishing any task
+mise run test             # tests only
+mise run import           # legacy Elixir database importer (see docs)
+mise run build            # Nix image build + podman load/tag
+mise run publish          # build, then push :latest to Forgejo
+
+go test ./internal/app/           # one package
+go test ./... -run TestName       # one test
+go test -race ./...               # the concurrency paths
 ```
 
-The standard cross-repo verbs are wrapped as **mise** tasks (`mise tasks` to list):
-`mise run setup` / `dev` / `test` / `check` (= `mix precommit`) / `build` / `publish`.
-`build`/`publish` wrap the Nix image build + Podman push. Use `mix` directly for
-anything finer-grained (`mix test --failed`, `mix ecto.reset`, …).
+`gofmt -l .` must be empty and `go vet ./...` must be clean before finishing.
 
 ## Deploy
 
-Prod runs as a **podman container on the `tinyminiserver` homelab host**, defined in
-`~/homelab/machines/tinyminiserver/stacks/apps.nix` (image
-`forgejo.internal.smnth.net/smnth/ddbm:latest`, data volume `/home/smnth/stacks/ddbm/data:/data`).
-Two repos, two steps:
+Prod runs as a **podman container on the `tinyminiserver` homelab host**,
+defined in `~/homelab/machines/tinyminiserver/stacks/apps.nix`
+(image `forgejo.internal.smnth.net/smnth/ddbm:latest`, data volume
+`/home/smnth/stacks/ddbm/data:/data`). Two repos, two steps:
 
-1. **Build + push the image** (from `~/ddbm-unified`): `mise run publish`
-   — `nix build .#dockerImage`, then `podman load`/`tag`/`push` to the Forgejo registry.
-2. **Activate the host** (from `~/homelab`): `bash scripts/deploy.sh tinyminiserver switch`
-   — `nixos-rebuild switch` on the target, which pulls the new `:latest` image.
+1. **Build + push** (from here): `mise run publish`
+2. **Activate** (from `~/homelab`): `bash scripts/deploy.sh tinyminiserver switch`
 
-Prod secrets are **sops-encrypted in `~/homelab`**: declared in
-`machines/tinyminiserver/configuration.nix` (the `sops.secrets` list, `ddbm/...` keys)
-and wired into the container via `.fromFile` in `apps.nix`. Adding a new prod env var
-means adding the key in **both** places and encrypting a value into
+Prod secrets are sops-encrypted in `~/homelab`: declared in
+`machines/tinyminiserver/configuration.nix` (the `sops.secrets` list, `ddbm/…`
+keys) and wired in via `.fromFile` in `apps.nix`. Adding a prod env var means
+editing **both** places and encrypting a value into
 `secrets/tinyminiserver.yaml` — the host build fails if `apps.nix` references an
 undeclared secret.
 
-Migrations run inside the container: `podman exec ddbm bin/ddbm eval "Ddbm.Release.migrate()"`.
+Migrations run automatically at startup; there is no separate migrate step.
 
-## Elixir conventions
+## Go conventions
 
-- HTTP requests: use `Req` (already a dep) — never HTTPoison/Tesla/httpc.
-- Lists have no index access: `Enum.at(list, i)`, never `list[i]`.
-- Structs have no Access behaviour: `my_struct.field`, and `Ecto.Changeset.get_field(changeset, :field)` for changesets — never `changeset[:field]`.
-- Bind block results: `socket = if connected?(socket), do: ...` — rebinding inside `if`/`case` does nothing.
-- `if/else` only — no `else if`; use `cond` or `case`.
-- Predicates end in `?` and never start with `is_` (reserve `is_` for guards).
-- Never `String.to_atom/1` on user input; one module per file; OTP primitives (`DynamicSupervisor`, `Registry`) need `name:` in the child spec.
-- Concurrent enumeration: `Task.async_stream(coll, fun, timeout: :infinity)`.
-- Money/ledger writes go through `Ecto.Multi` with the balance check inside the same transaction.
+- Errors wrap with `%w` and are matched with `errors.Is`. Sentinels live next to
+  the package that owns them (`sqlite.ErrNotFound`, `ports.ErrNotFound`).
+- Money and market writes go through `Store.WithImmediateTx` so the balance
+  check and the ledger row share one transaction.
+- **Never hold an open `*sql.Rows` across a write.** Drain the cursor into a
+  slice first; SQLite returns `SQLITE_BUSY` otherwise. This has bitten this
+  codebase twice.
+- No `time.Now()` in the application layer — take `ports.Clock` so tests can
+  control it.
+- Comments explain *why*. Do not narrate what the next line does.
+- Table-driven tests are fine, but prefer a named test per behaviour: the name
+  is the specification.
 
-## Phoenix / LiveView conventions
+## Discord conventions
 
-- Every LiveView template begins with `<Layouts.app flash={@flash} current_user={@current_user}>` wrapping all content. `<.flash_group>` only exists in `layouts.ex`.
-- Icons: `<.icon name="hero-x-mark" />`; form inputs: `<.input field={@form[:field]} />` from `core_components.ex`.
-- Forms: assign `to_form/2` in the LiveView and drive templates from `@form[:field]`. Never pass or access changesets in templates.
-- Collections: LiveView streams (`stream/3`, parent element with `id` + `phx-update="stream"`, child ids from the stream). Streams aren't enumerable — to filter, refetch and re-stream with `reset: true`; track counts/empty states in separate assigns.
-- Navigation: `<.link navigate={...}>` / `push_navigate` (and `patch` variants). `live_redirect`/`live_patch` are deprecated.
-- HEEx: `{...}` for attribute interpolation and simple values; `<%= ... %>` for block constructs in tag bodies; class attrs use list syntax `class={["base", @flag && "extra"]}`; comments are `<%!-- --%>`; literal `{`/`}` in text need `phx-no-curly-interpolation`; loops via `:for` or `<%= for ... do %>`, never `Enum.each`.
-- `phx-hook` elements managing their own DOM need `phx-update="ignore"`. No inline `<script>` tags — JS lives in `assets/js/`.
-- Router: `scope` blocks already alias (e.g. `DdbmWeb`) — never re-alias or double-prefix. Authenticated LiveViews go in the `live_session :authenticated` block with the `UserAuth` on_mount hook.
-- Avoid LiveComponents without a strong reason. LiveViews are named `*Live`.
-- Ecto: preload associations used in templates; programmatically-set fields (`user_id`, etc.) are set explicitly, never in `cast`; schema fields use `:string` even for text columns.
-
-## Tailwind CSS v4 + daisyUI
-
-- v4 syntax: `@import "tailwindcss"` with `@source` directives in `app.css` — no `tailwind.config.js`. Never `@apply`.
-- Theme through daisyUI semantic classes (`bg-base-100`, `text-base-content`, `bg-primary`, …) so both themes work; themes are mapped in `root.html.heex` (`nord` light / `sunset` dark). Match the look of existing LiveViews.
-- Vendor JS/CSS is imported into `app.js`/`app.css` — no external script/link tags.
+- The dispatcher acknowledges **every** interaction before any work runs
+  (Discord's deadline is 3 seconds). Application code then edits that deferred
+  response — so a handler's "reply" is always an edit.
+- Opening a modal *is* the response; the eventual modal submit is what reaches
+  the application.
+- A message the bot owns is reconciled, never fire-and-forget: store its ID,
+  compare revisions, and let the loop repair it. Failures back off (30s doubling
+  to 30m); a message Discord no longer has is reposted rather than edited
+  forever.
+- Buttons pack five per action row, five rows per message.
+- Optional features (League, alert and record roles) must be **inert when their
+  configuration is absent**, not broken.
 
 ## Testing
 
-- `Phoenix.LiveViewTest` + `LazyHTML`; drive forms with `render_change/2` / `render_submit/2`.
-- Give key elements unique DOM ids in templates and select on those (`has_element?(view, "#give-form")`) — never assert on raw HTML or copy text.
-- The money paths (token rate limits, ledger math, payout calculations, 11:00 UTC boundaries) must have context tests.
+- The store, the domain, and the whole application layer are tested without a
+  network. `internal/app` drives a fake `ports.Discord`; only
+  `internal/riot` and `internal/httpadmin` use `httptest`.
+- The money paths — rate limits, ledger math, payout calculation, day
+  boundaries, refunds — must have tests, and so must every new idempotency key.
+- Test names state the behaviour ("TestARoleNotOnTheMenuCannotBeGranted"), not
+  the function under test.
