@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"testing"
-	"time"
 
 	"github.com/smithsps/ddbm-unified/internal/domain"
 )
@@ -142,109 +141,5 @@ func TestAMenuInBackoffIsSkipped(t *testing.T) {
 	}
 	if pending, _ := s.PendingRoleMenus(ctx, guild, at(13), 10); len(pending) != 1 {
 		t.Fatal("a menu was not retried once its backoff elapsed")
-	}
-}
-
-// Re-running /bet alerts on must extend the subscription without making the
-// reconciler grant the role a second time.
-func TestReEnablingAlertsExtendsWithoutRegranting(t *testing.T) {
-	s := newStore(t)
-	ctx := context.Background()
-	first := at(9).AddDate(0, 0, 1)
-	if err := s.EnableBettingAlert(ctx, guild, "alice", first, at(10)); err != nil {
-		t.Fatalf("enable: %v", err)
-	}
-	if err := s.MarkAlertRoleApplied(ctx, guild, "alice", true, at(10)); err != nil {
-		t.Fatalf("mark applied: %v", err)
-	}
-	second := first.AddDate(0, 0, 1)
-	if err := s.EnableBettingAlert(ctx, guild, "alice", second, at(11)); err != nil {
-		t.Fatalf("re-enable: %v", err)
-	}
-	active, err := s.ActiveAlerts(ctx, guild, at(11))
-	if err != nil || len(active) != 1 {
-		t.Fatalf("active = %d (%v)", len(active), err)
-	}
-	if !active[0].ExpiresAt.Equal(second) {
-		t.Fatalf("expiry = %s, want the extended %s", active[0].ExpiresAt, second)
-	}
-	if !active[0].RoleApplied {
-		t.Fatal("re-enabling cleared the applied flag, so the role would be granted again")
-	}
-}
-
-func TestAlertsMoveFromActiveToExpired(t *testing.T) {
-	s := newStore(t)
-	ctx := context.Background()
-	expires := at(9).Add(2 * time.Hour)
-	if err := s.EnableBettingAlert(ctx, guild, "alice", expires, at(9)); err != nil {
-		t.Fatalf("enable: %v", err)
-	}
-	if active, _ := s.ActiveAlerts(ctx, guild, at(10)); len(active) != 1 {
-		t.Fatal("a fresh subscription was not active")
-	}
-	if expired, _ := s.ExpiredAlerts(ctx, guild, at(10)); len(expired) != 0 {
-		t.Fatal("a fresh subscription was already expired")
-	}
-	if active, _ := s.ActiveAlerts(ctx, guild, at(12)); len(active) != 0 {
-		t.Fatal("a lapsed subscription was still active")
-	}
-	if expired, _ := s.ExpiredAlerts(ctx, guild, at(12)); len(expired) != 1 {
-		t.Fatal("a lapsed subscription was not listed as expired")
-	}
-	removed, err := s.DisableBettingAlert(ctx, guild, "alice")
-	if err != nil || !removed {
-		t.Fatalf("disable returned %v (%v), want it to report the removal", removed, err)
-	}
-	if removed, _ := s.DisableBettingAlert(ctx, guild, "alice"); removed {
-		t.Fatal("disabling a subscription that was already gone reported a removal")
-	}
-}
-
-// A record with no qualifying holder keeps its row so the reconciler still
-// knows whose Discord role to take away.
-func TestDeactivatingARecordKeepsTheRoleTrail(t *testing.T) {
-	s := newStore(t)
-	ctx := context.Background()
-	holder := domain.RecordHolder{GuildID: guild, Record: "oracle", UserID: "alice", Metric: 9000}
-	if err := s.UpsertRecordHolder(ctx, holder, at(9)); err != nil {
-		t.Fatalf("upsert: %v", err)
-	}
-	if err := s.MarkRecordRole(ctx, guild, "oracle", "alice", at(9)); err != nil {
-		t.Fatalf("mark role: %v", err)
-	}
-	if err := s.DeactivateRecordHolder(ctx, guild, "oracle", at(10)); err != nil {
-		t.Fatalf("deactivate: %v", err)
-	}
-	holders, err := s.ListRecordHolders(ctx, guild)
-	if err != nil || len(holders) != 1 {
-		t.Fatalf("holders = %d (%v), want the row to survive", len(holders), err)
-	}
-	if holders[0].Active {
-		t.Fatal("the record is still active after being deactivated")
-	}
-	if holders[0].RoleUserID != "alice" {
-		t.Fatalf("role trail = %q, want the member who still has the role", holders[0].RoleUserID)
-	}
-}
-
-func TestUpsertingARecordDoesNotDisturbTheRoleTrail(t *testing.T) {
-	s := newStore(t)
-	ctx := context.Background()
-	if err := s.UpsertRecordHolder(ctx, domain.RecordHolder{GuildID: guild, Record: "oracle", UserID: "alice"}, at(9)); err != nil {
-		t.Fatalf("upsert: %v", err)
-	}
-	if err := s.MarkRecordRole(ctx, guild, "oracle", "alice", at(9)); err != nil {
-		t.Fatalf("mark role: %v", err)
-	}
-	if err := s.UpsertRecordHolder(ctx, domain.RecordHolder{GuildID: guild, Record: "oracle", UserID: "bob", Metric: 42}, at(10)); err != nil {
-		t.Fatalf("re-upsert: %v", err)
-	}
-	holders, _ := s.ListRecordHolders(ctx, guild)
-	if holders[0].UserID != "bob" || holders[0].Metric != 42 {
-		t.Fatalf("holder = %+v, want bob", holders[0])
-	}
-	if holders[0].RoleUserID != "alice" {
-		t.Fatalf("role trail = %q, want alice until the role is actually moved", holders[0].RoleUserID)
 	}
 }

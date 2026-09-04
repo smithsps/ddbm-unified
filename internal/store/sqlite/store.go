@@ -143,3 +143,17 @@ func (s *Store) WithImmediateTx(ctx context.Context, fn func(*sql.Conn) error) (
 
 func now(t time.Time) string       { return t.UTC().Format(time.RFC3339Nano) }
 func parseTime(s string) time.Time { t, _ := time.Parse(time.RFC3339Nano, s); return t }
+
+// CheckSchema backs /healthz: the database is only ready when the connection
+// works and migrations have been applied.
+func (s *Store) CheckSchema(ctx context.Context) error {
+	var n int
+	if err := s.db.QueryRowContext(ctx, "SELECT count(*) FROM schema_migrations").Scan(&n); err != nil {
+		return err
+	}
+	if n == 0 {
+		return domain.ErrNotFound
+	}
+	// count(*) always returns a row: an empty market table is healthy.
+	return s.db.QueryRowContext(ctx, "SELECT count(*) FROM markets").Scan(&n)
+}

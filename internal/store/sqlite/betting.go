@@ -396,3 +396,36 @@ func (s *Store) CancelMarket(ctx context.Context, r domain.CancelMarketRequest) 
 		return eventReceipt(ctx, c, r.MarketID, rev, r.ActorID, "canceled", "", r.RequestKey, r.Now)
 	})
 }
+
+// MarketTotals reports staked coins per side and how many members are in.
+// Board rendering and payout previews both read it, so it stays a single
+// aggregate query rather than a scan of individual bets.
+func (s *Store) MarketTotals(ctx context.Context, marketID string) (win, lose int64, bettors int, err error) {
+	err = s.db.QueryRowContext(ctx, `
+SELECT coalesce(sum(CASE WHEN side='win' THEN stake ELSE 0 END),0),
+       coalesce(sum(CASE WHEN side='lose' THEN stake ELSE 0 END),0),
+       count(*)
+FROM bets WHERE market_id=? AND status IN ('escrowed','won','lost')`, marketID).Scan(&win, &lose, &bettors)
+	return win, lose, bettors, err
+}
+func (s *Store) MarketSummaries(ctx context.Context, guildID string, limit int) ([]domain.MarketSummary, error) {
+	if limit <= 0 {
+		limit = 50
+	}
+	rows, err := s.db.QueryContext(ctx, "SELECT id,title,state,coalesce(confirmed_at,resolved_at,created_at) FROM markets WHERE guild_id=? ORDER BY created_at DESC LIMIT ?", guildID, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []domain.MarketSummary{}
+	for rows.Next() {
+		var x domain.MarketSummary
+		var stamp string
+		if err = rows.Scan(&x.ID, &x.Title, &x.State, &stamp); err != nil {
+			return nil, err
+		}
+		x.UpdatedAt = parseTime(stamp)
+		out = append(out, x)
+	}
+	return out, rows.Err()
+}
