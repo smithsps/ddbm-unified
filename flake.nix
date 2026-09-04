@@ -59,10 +59,12 @@
                 "org.opencontainers.image.revision" = self.rev or self.dirtyRev or "unknown";
               };
               Healthcheck = {
+                # Interval/Timeout/StartPeriod are Go time.Duration fields, so
+                # the image config needs nanoseconds, not duration strings.
                 Test = [ "CMD" "curl" "-fsS" "http://localhost:8080/healthz" ];
-                Interval = "30s";
-                Timeout = "5s";
-                StartPeriod = "30s";
+                Interval = 30 * 1000000000;
+                Timeout = 5 * 1000000000;
+                StartPeriod = 30 * 1000000000;
                 Retries = 5;
               };
             };
