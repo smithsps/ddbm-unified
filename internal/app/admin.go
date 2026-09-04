@@ -5,13 +5,48 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/smithsps/ddbm-unified/internal/domain"
-	"github.com/smithsps/ddbm-unified/internal/httpadmin"
 	"github.com/smithsps/ddbm-unified/internal/ports"
 	"github.com/smithsps/ddbm-unified/internal/riot"
-	"github.com/smithsps/ddbm-unified/internal/store/sqlite"
 )
+
+// MarketView is the small projection needed by the admin listing page.
+type MarketView struct {
+	ID        string
+	Status    string
+	UpdatedAt time.Time
+}
+
+// RiotAccountView is the League link shown on the admin page.
+type RiotAccountView struct {
+	PUUID, DiscordUserID, DisplayName string
+	RiotID, Platform                  string
+	AutoWatch                         bool
+	Status, LastError                 string
+	LastCheckedAt                     time.Time
+}
+
+// RoleMenuView is one self-service role picker as the admin page shows it.
+type RoleMenuView struct {
+	ID, ChannelID, Title, Description string
+	MessageID, Status, LastError      string
+	Published                         bool
+	Options                           []RoleMenuOptionView
+}
+
+type RoleMenuOptionView struct {
+	ID           int64
+	RoleID       string
+	RoleName     string
+	Label, Emoji string
+}
+
+// GuildRoleView is a role the bot may offer on a menu.
+type GuildRoleView struct {
+	ID, Name string
+}
 
 // AdminEconomy is the httpadmin.EconomyService adapter. Every adjustment is a
 // normal signed ledger entry, so an admin correction is as auditable as a bet.
@@ -29,7 +64,7 @@ func (a AdminEconomy) AdjustBalance(ctx context.Context, userID string, amount i
 		GuildID: a.Service.GuildID, UserID: userID, Amount: amount,
 		Kind: domain.EntryAdjustment, Reference: ref, RequestKey: ref, Now: now,
 	})
-	if errors.Is(err, sqlite.ErrInsufficientFunds) {
+	if errors.Is(err, domain.ErrInsufficientFunds) {
 		return errors.New("that would put the member below zero coins")
 	}
 	if err != nil {
@@ -56,18 +91,18 @@ func sanitizeReason(reason string) string {
 	return reason
 }
 
-// AdminMarkets is the httpadmin.MarketService adapter. Recovery is the
+// AdminMarkets is the MarketViewService adapter. Recovery is the
 // "the board is gone" button: it forgets the Discord message and republishes.
 type AdminMarkets struct{ Service *Service }
 
-func (a AdminMarkets) ListMarkets(ctx context.Context) ([]httpadmin.Market, error) {
+func (a AdminMarkets) ListMarkets(ctx context.Context) ([]MarketView, error) {
 	rows, err := a.Service.Store.MarketSummaries(ctx, a.Service.GuildID, 50)
 	if err != nil {
 		return nil, err
 	}
-	out := make([]httpadmin.Market, 0, len(rows))
+	out := make([]MarketView, 0, len(rows))
 	for _, r := range rows {
-		out = append(out, httpadmin.Market{ID: r.ID, Status: r.State, UpdatedAt: r.UpdatedAt})
+		out = append(out, MarketView{ID: r.ID, Status: r.State, UpdatedAt: r.UpdatedAt})
 	}
 	return out, nil
 }
@@ -80,7 +115,7 @@ func (a AdminMarkets) RecoverMarket(ctx context.Context, marketID, reason, actor
 		return errors.New("no such market in this guild")
 	}
 	now := a.Service.now()
-	if _, err := a.Service.Store.GetMarketProjection(ctx, marketID); errors.Is(err, sqlite.ErrNotFound) {
+	if _, err := a.Service.Store.GetMarketProjection(ctx, marketID); errors.Is(err, domain.ErrNotFound) {
 		if err := a.Service.registerBoard(ctx, marketID, now); err != nil {
 			return err
 		}
@@ -142,18 +177,18 @@ type AdminRiot struct {
 	API     riot.API
 }
 
-func (a AdminRiot) ListAccounts(ctx context.Context) ([]httpadmin.RiotAccount, error) {
+func (a AdminRiot) ListAccounts(ctx context.Context) ([]RiotAccountView, error) {
 	accounts, err := a.Service.Store.ListRiotAccounts(ctx, a.Service.GuildID)
 	if err != nil {
 		return nil, err
 	}
-	out := make([]httpadmin.RiotAccount, 0, len(accounts))
+	out := make([]RiotAccountView, 0, len(accounts))
 	for _, account := range accounts {
 		riotID := account.GameName
 		if account.TagLine != "" {
 			riotID += "#" + account.TagLine
 		}
-		out = append(out, httpadmin.RiotAccount{
+		out = append(out, RiotAccountView{
 			PUUID: account.PUUID, DiscordUserID: account.DiscordUserID, DisplayName: account.DisplayName,
 			RiotID: riotID, Platform: account.PlatformID, AutoWatch: account.AutoWatch,
 			Status: account.SpectatorStatus, LastError: account.LastError, LastCheckedAt: account.LastCheckedAt,
@@ -187,7 +222,7 @@ func (a AdminRiot) LinkAccount(ctx context.Context, discordUserID, riotID, platf
 	if name, err := a.Service.Store.DisplayName(ctx, a.Service.GuildID, discordUserID); err == nil && name != "" {
 		displayName = name
 	}
-	err = a.Service.Store.UpsertRiotAccount(ctx, sqlite.RiotAccount{
+	err = a.Service.Store.UpsertRiotAccount(ctx, domain.RiotAccount{
 		GuildID: a.Service.GuildID, DiscordUserID: discordUserID, DisplayName: displayName,
 		PUUID: account.PUUID, GameName: account.GameName, TagLine: account.TagLine,
 		PlatformID: platform, RegionalRoute: route, AutoWatch: true,
@@ -212,7 +247,7 @@ func (a AdminRiot) UnlinkAccount(ctx context.Context, puuid, actorID string) err
 // AdminRoleMenus adapts the service to the admin UI's role-menu surface.
 type AdminRoleMenus struct{ Service *Service }
 
-func (a AdminRoleMenus) ListMenus(ctx context.Context) ([]httpadmin.RoleMenu, error) {
+func (a AdminRoleMenus) ListMenus(ctx context.Context) ([]RoleMenuView, error) {
 	menus, err := a.Service.Store.ListRoleMenus(ctx, a.Service.GuildID)
 	if err != nil {
 		return nil, err
@@ -225,15 +260,15 @@ func (a AdminRoleMenus) ListMenus(ctx context.Context) ([]httpadmin.RoleMenu, er
 			names[role.ID] = role.Name
 		}
 	}
-	out := make([]httpadmin.RoleMenu, 0, len(menus))
+	out := make([]RoleMenuView, 0, len(menus))
 	for _, menu := range menus {
-		view := httpadmin.RoleMenu{
+		view := RoleMenuView{
 			ID: menu.ID, ChannelID: menu.ChannelID, Title: menu.Title, Description: menu.Description,
 			MessageID: menu.MessageID, Status: menu.Status, LastError: menu.LastError,
 			Published: menu.MessageID != "",
 		}
 		for _, option := range menu.Options {
-			view.Options = append(view.Options, httpadmin.RoleMenuOption{
+			view.Options = append(view.Options, RoleMenuOptionView{
 				ID: option.ID, RoleID: option.RoleID, RoleName: names[option.RoleID],
 				Label: option.Label, Emoji: option.Emoji,
 			})
@@ -245,17 +280,17 @@ func (a AdminRoleMenus) ListMenus(ctx context.Context) ([]httpadmin.RoleMenu, er
 
 // AvailableRoles lists the roles an admin may put on a menu. Managed roles
 // belong to integrations and cannot be granted, so they are filtered out.
-func (a AdminRoleMenus) AvailableRoles(ctx context.Context) ([]httpadmin.GuildRole, error) {
+func (a AdminRoleMenus) AvailableRoles(ctx context.Context) ([]GuildRoleView, error) {
 	roles, err := a.Service.Discord.ListGuildRoles(ctx, a.Service.GuildID)
 	if err != nil {
 		return nil, err
 	}
-	out := make([]httpadmin.GuildRole, 0, len(roles))
+	out := make([]GuildRoleView, 0, len(roles))
 	for _, role := range roles {
 		if role.Managed || role.Name == "@everyone" {
 			continue
 		}
-		out = append(out, httpadmin.GuildRole{ID: role.ID, Name: role.Name})
+		out = append(out, GuildRoleView{ID: role.ID, Name: role.Name})
 	}
 	return out, nil
 }
@@ -275,10 +310,10 @@ func (a AdminRoleMenus) DeleteMenu(ctx context.Context, menuID, actorID string) 
 }
 
 func (a AdminRoleMenus) AddOption(ctx context.Context, menuID, roleID, label, emoji, actorID string) error {
-	err := a.Service.Store.AddRoleMenuOption(ctx, a.Service.GuildID, sqlite.RoleMenuOption{
+	err := a.Service.Store.AddRoleMenuOption(ctx, a.Service.GuildID, domain.RoleMenuOption{
 		MenuID: menuID, RoleID: roleID, Label: label, Emoji: emoji,
 	}, a.Service.now())
-	if errors.Is(err, sqlite.ErrConflict) {
+	if errors.Is(err, domain.ErrConflict) {
 		return errors.New("that role is already on the menu")
 	}
 	if err != nil {

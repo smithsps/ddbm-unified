@@ -17,7 +17,7 @@ func (s *Store) CreateMarket(ctx context.Context, r domain.CreateMarketRequest) 
 		return err
 	}
 	if r.ActorID != r.Market.CreatedBy {
-		return ErrConflict
+		return domain.ErrConflict
 	}
 	return s.WithImmediateTx(ctx, func(c *sql.Conn) error {
 		if ok, err := receipt(ctx, c, r.RequestKey); err != nil {
@@ -41,7 +41,7 @@ func (s *Store) GetMarket(ctx context.Context, guildID, id string) (m domain.Mar
 	var state string
 	err = s.db.QueryRowContext(ctx, "SELECT id,guild_id,title,creator_id,win_label,lose_label,state,coalesce(winning_side,''),revision,created_at,coalesce(locks_at,''),coalesce(resolved_at,''),coalesce(confirmed_at,'') FROM markets WHERE guild_id=? AND id=?", guildID, id).Scan(&m.ID, &m.GuildID, &m.Title, &m.CreatedBy, &m.WinLabel, &m.LoseLabel, &state, &m.WinningSide, &m.Revision, &created, &locked, &resolved, &confirmed)
 	if errors.Is(err, sql.ErrNoRows) {
-		return m, ErrNotFound
+		return m, domain.ErrNotFound
 	}
 	if err != nil {
 		return m, err
@@ -62,7 +62,7 @@ func (s *Store) MarketCreator(ctx context.Context, guildID, marketID string) (st
 	var id string
 	err := s.db.QueryRowContext(ctx, "SELECT creator_id FROM markets WHERE guild_id=? AND id=?", guildID, marketID).Scan(&id)
 	if errors.Is(err, sql.ErrNoRows) {
-		return "", ErrNotFound
+		return "", domain.ErrNotFound
 	}
 	return id, err
 }
@@ -82,17 +82,17 @@ func (s *Store) PlaceBet(ctx context.Context, r domain.PlaceBetRequest) (out dom
 		var stake int64
 		e := c.QueryRowContext(ctx, "SELECT state,coalesce(locks_at,'') FROM markets WHERE id=? AND guild_id=?", r.MarketID, r.GuildID).Scan(&state, &locks)
 		if errors.Is(e, sql.ErrNoRows) {
-			return ErrNotFound
+			return domain.ErrNotFound
 		}
 		if e != nil {
 			return e
 		}
 		if state != string(domain.MarketOpen) || (!parseTime(locks).IsZero() && !r.Now.Before(parseTime(locks))) {
-			return ErrConflict
+			return domain.ErrConflict
 		}
 		e = c.QueryRowContext(ctx, "SELECT side,stake FROM bets WHERE market_id=? AND user_id=?", r.MarketID, r.UserID).Scan(&side, &stake)
 		if e == nil && side != r.Side {
-			return ErrConflict
+			return domain.ErrConflict
 		}
 		if e != nil && !errors.Is(e, sql.ErrNoRows) {
 			return e
@@ -178,7 +178,7 @@ func (s *Store) ResolveMarket(ctx context.Context, r domain.ResolveMarketRequest
 		return err
 	}
 	if m.State != domain.MarketOpen && m.State != domain.MarketLocked {
-		return ErrConflict
+		return domain.ErrConflict
 	}
 	return s.transition(ctx, r.GuildID, r.MarketID, r.ActorID, r.RequestKey, r.Now, m.State, domain.MarketPendingConfirmation, "pending_confirmation", r.WinningSide)
 }
@@ -194,7 +194,7 @@ func (s *Store) transition(ctx context.Context, guild, id, actor, key string, wh
 		}
 		var revision int
 		if e := c.QueryRowContext(ctx, "SELECT revision FROM markets WHERE id=? AND guild_id=? AND state=?", id, guild, from).Scan(&revision); errors.Is(e, sql.ErrNoRows) {
-			return ErrConflict
+			return domain.ErrConflict
 		} else if e != nil {
 			return e
 		}
@@ -233,13 +233,13 @@ func (s *Store) ConfirmMarket(ctx context.Context, r domain.ConfirmMarketRequest
 		var rev int
 		e := c.QueryRowContext(ctx, "SELECT winning_side,resolved_by,revision FROM markets WHERE id=? AND guild_id=? AND state=?", r.MarketID, r.GuildID, domain.MarketPendingConfirmation).Scan(&winner, &resolver, &rev)
 		if errors.Is(e, sql.ErrNoRows) {
-			return ErrConflict
+			return domain.ErrConflict
 		}
 		if e != nil {
 			return e
 		}
 		if resolver == r.ActorID {
-			return ErrConflict
+			return domain.ErrConflict
 		}
 		rows, e := c.QueryContext(ctx, "SELECT id,user_id,side,stake FROM bets WHERE market_id=?", r.MarketID)
 		if e != nil {
@@ -350,7 +350,7 @@ func (s *Store) CancelMarket(ctx context.Context, r domain.CancelMarketRequest) 
 		var rev int
 		e := c.QueryRowContext(ctx, "SELECT revision FROM markets WHERE id=? AND guild_id=? AND state IN ('open','locked','pending_confirmation')", r.MarketID, r.GuildID).Scan(&rev)
 		if errors.Is(e, sql.ErrNoRows) {
-			return ErrConflict
+			return domain.ErrConflict
 		}
 		if e != nil {
 			return e

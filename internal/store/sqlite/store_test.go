@@ -70,8 +70,8 @@ func TestCreditRejectsOverdraft(t *testing.T) {
 		GuildID: guild, UserID: "u1", Amount: -51, Kind: domain.EntryBetEscrow,
 		Reference: "ref-2", RequestKey: "key-2", Now: at(12),
 	})
-	if !errors.Is(err, ErrInsufficientFunds) {
-		t.Fatalf("overdraft error = %v, want ErrInsufficientFunds", err)
+	if !errors.Is(err, domain.ErrInsufficientFunds) {
+		t.Fatalf("overdraft error = %v, want domain.ErrInsufficientFunds", err)
 	}
 	if got := balance(t, s, "u1"); got != 50 {
 		t.Fatalf("balance after refused debit = %d, want 50", got)
@@ -118,8 +118,8 @@ func TestClaimVanityEnforcesLimitsAndReplay(t *testing.T) {
 	if err := claim("v1", at(12)); err != nil {
 		t.Fatalf("replayed claim must be a no-op: %v", err)
 	}
-	if err := claim("v2", at(13)); !errors.Is(err, ErrConflict) {
-		t.Fatalf("daily limit error = %v, want ErrConflict", err)
+	if err := claim("v2", at(13)); !errors.Is(err, domain.ErrConflict) {
+		t.Fatalf("daily limit error = %v, want domain.ErrConflict", err)
 	}
 	daily, weekly, err := s.VanityTotals(ctx, guild, "giver", domain.VanityLeader, at(13))
 	if err != nil || daily != 1 || weekly != 1 {
@@ -132,8 +132,8 @@ func TestClaimVanityEnforcesLimitsAndReplay(t *testing.T) {
 	if err := claim("v4", at(12).AddDate(0, 0, 2)); err != nil {
 		t.Fatalf("day three: %v", err)
 	}
-	if err := claim("v5", at(12).AddDate(0, 0, 3)); !errors.Is(err, ErrConflict) {
-		t.Fatalf("weekly limit error = %v, want ErrConflict", err)
+	if err := claim("v5", at(12).AddDate(0, 0, 3)); !errors.Is(err, domain.ErrConflict) {
+		t.Fatalf("weekly limit error = %v, want domain.ErrConflict", err)
 	}
 }
 
@@ -176,8 +176,8 @@ func TestPlaceBetEscrowsTopsUpAndRefusesSideSwitch(t *testing.T) {
 	if replay.Stake != 150 || balance(t, s, "alice") != 350 {
 		t.Fatalf("replay changed state: stake=%d balance=%d", replay.Stake, balance(t, s, "alice"))
 	}
-	if _, err := s.PlaceBet(ctx, domain.PlaceBetRequest{GuildID: guild, MarketID: "m1", UserID: "alice", Side: domain.SideLose, Amount: 10, RequestKey: "bet-3", Now: at(13)}); !errors.Is(err, ErrConflict) {
-		t.Fatalf("side switch error = %v, want ErrConflict", err)
+	if _, err := s.PlaceBet(ctx, domain.PlaceBetRequest{GuildID: guild, MarketID: "m1", UserID: "alice", Side: domain.SideLose, Amount: 10, RequestKey: "bet-3", Now: at(13)}); !errors.Is(err, domain.ErrConflict) {
+		t.Fatalf("side switch error = %v, want domain.ErrConflict", err)
 	}
 }
 
@@ -189,8 +189,8 @@ func TestPlaceBetRejectedAfterLock(t *testing.T) {
 	if err := s.LockMarket(ctx, domain.LockMarketRequest{GuildID: guild, MarketID: "m1", ActorID: "creator", RequestKey: "lock-1", Now: at(13)}); err != nil {
 		t.Fatalf("lock: %v", err)
 	}
-	if _, err := s.PlaceBet(ctx, domain.PlaceBetRequest{GuildID: guild, MarketID: "m1", UserID: "alice", Side: domain.SideWin, Amount: 10, RequestKey: "bet-late", Now: at(14)}); !errors.Is(err, ErrConflict) {
-		t.Fatalf("bet after lock = %v, want ErrConflict", err)
+	if _, err := s.PlaceBet(ctx, domain.PlaceBetRequest{GuildID: guild, MarketID: "m1", UserID: "alice", Side: domain.SideWin, Amount: 10, RequestKey: "bet-late", Now: at(14)}); !errors.Is(err, domain.ErrConflict) {
+		t.Fatalf("bet after lock = %v, want domain.ErrConflict", err)
 	}
 }
 
@@ -216,8 +216,8 @@ func TestResolveRequiresSecondPartyConfirmationAndSettles(t *testing.T) {
 	if err != nil || m.State != domain.MarketPendingConfirmation || m.WinningSide != domain.SideWin {
 		t.Fatalf("market after resolve: %+v err=%v", m, err)
 	}
-	if _, err := s.ConfirmMarket(ctx, domain.ConfirmMarketRequest{GuildID: guild, MarketID: "m1", ActorID: "alice", RequestKey: "confirm-self", Now: at(15)}); !errors.Is(err, ErrConflict) {
-		t.Fatalf("self-confirmation = %v, want ErrConflict", err)
+	if _, err := s.ConfirmMarket(ctx, domain.ConfirmMarketRequest{GuildID: guild, MarketID: "m1", ActorID: "alice", RequestKey: "confirm-self", Now: at(15)}); !errors.Is(err, domain.ErrConflict) {
+		t.Fatalf("self-confirmation = %v, want domain.ErrConflict", err)
 	}
 	settlements, err := s.ConfirmMarket(ctx, domain.ConfirmMarketRequest{GuildID: guild, MarketID: "m1", ActorID: "carol", RequestKey: "confirm-1", Now: at(15)})
 	if err != nil {

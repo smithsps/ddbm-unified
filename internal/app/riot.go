@@ -10,7 +10,6 @@ import (
 	"github.com/smithsps/ddbm-unified/internal/domain"
 	"github.com/smithsps/ddbm-unified/internal/ports"
 	"github.com/smithsps/ddbm-unified/internal/riot"
-	"github.com/smithsps/ddbm-unified/internal/store/sqlite"
 )
 
 // riotResolver and riotConfirmer are the audited actors for an automatically
@@ -95,7 +94,7 @@ func (p *RiotPoller) log(f string, a ...any) { p.Service.log(f, a...) }
 // ------------------------------------------------------------- settlement ---
 
 func (p *RiotPoller) settleFinished(ctx context.Context) error {
-	markets, err := p.store().DueRiotMarkets(ctx, sqlite.RiotAwaiting, p.now(), 10)
+	markets, err := p.store().DueRiotMarkets(ctx, domain.RiotAwaiting, p.now(), 10)
 	if err != nil {
 		return fmt.Errorf("list Riot markets awaiting a result: %w", err)
 	}
@@ -108,7 +107,7 @@ func (p *RiotPoller) settleFinished(ctx context.Context) error {
 	return failures
 }
 
-func (p *RiotPoller) settleOne(ctx context.Context, tracked sqlite.RiotMarket) error {
+func (p *RiotPoller) settleOne(ctx context.Context, tracked domain.RiotMarket) error {
 	now := p.now()
 	match, err := p.API.Match(ctx, tracked.MatchID, tracked.RegionalRoute)
 	var limited riot.RateLimitError
@@ -146,7 +145,7 @@ func (p *RiotPoller) settleOne(ctx context.Context, tracked sqlite.RiotMarket) e
 		GuildID: p.guild(), MarketID: tracked.MarketID, ActorID: riotResolver,
 		WinningSide: side, RequestKey: key, Now: now,
 	})
-	if err != nil && !errors.Is(err, sqlite.ErrConflict) {
+	if err != nil && !errors.Is(err, domain.ErrConflict) {
 		return err
 	}
 	settlements, err := p.store().ConfirmMarket(ctx, domain.ConfirmMarketRequest{
@@ -155,28 +154,28 @@ func (p *RiotPoller) settleOne(ctx context.Context, tracked sqlite.RiotMarket) e
 	})
 	if err != nil {
 		// A market a human already settled is not an error worth retrying.
-		if errors.Is(err, sqlite.ErrConflict) {
-			return p.store().AdvanceRiotMarket(ctx, tracked.MarketID, sqlite.RiotSettled, now, time.Time{})
+		if errors.Is(err, domain.ErrConflict) {
+			return p.store().AdvanceRiotMarket(ctx, tracked.MarketID, domain.RiotSettled, now, time.Time{})
 		}
 		return err
 	}
-	if err := p.store().AdvanceRiotMarket(ctx, tracked.MarketID, sqlite.RiotSettled, now, time.Time{}); err != nil {
+	if err := p.store().AdvanceRiotMarket(ctx, tracked.MarketID, domain.RiotSettled, now, time.Time{}); err != nil {
 		return err
 	}
 	p.log("settled League market %s (%s): %s", tracked.MarketID, tracked.MatchID, settlementSummary(settlements))
 	return p.Service.ProjectMarket(ctx, tracked.MarketID)
 }
 
-func (p *RiotPoller) cancelAsRemake(ctx context.Context, tracked sqlite.RiotMarket) error {
+func (p *RiotPoller) cancelAsRemake(ctx context.Context, tracked domain.RiotMarket) error {
 	now := p.now()
 	err := p.store().CancelMarket(ctx, domain.CancelMarketRequest{
 		GuildID: p.guild(), MarketID: tracked.MarketID, ActorID: systemActor,
 		RequestKey: "riot:remake:" + tracked.MatchID, Now: now,
 	})
-	if err != nil && !errors.Is(err, sqlite.ErrConflict) {
+	if err != nil && !errors.Is(err, domain.ErrConflict) {
 		return err
 	}
-	if err := p.store().AdvanceRiotMarket(ctx, tracked.MarketID, sqlite.RiotSettled, now, time.Time{}); err != nil {
+	if err := p.store().AdvanceRiotMarket(ctx, tracked.MarketID, domain.RiotSettled, now, time.Time{}); err != nil {
 		return err
 	}
 	p.log("refunded League market %s: %s was a remake", tracked.MarketID, tracked.MatchID)
@@ -186,7 +185,7 @@ func (p *RiotPoller) cancelAsRemake(ctx context.Context, tracked sqlite.RiotMark
 // rescheduleOrAbandon keeps waiting for a result until the timeout, then hands
 // the market to a human rather than guessing an outcome or refunding a game
 // that really happened.
-func (p *RiotPoller) rescheduleOrAbandon(ctx context.Context, tracked sqlite.RiotMarket, reason string) error {
+func (p *RiotPoller) rescheduleOrAbandon(ctx context.Context, tracked domain.RiotMarket, reason string) error {
 	now := p.now()
 	anchor := tracked.GameEndedAt
 	if anchor.IsZero() {
@@ -195,7 +194,7 @@ func (p *RiotPoller) rescheduleOrAbandon(ctx context.Context, tracked sqlite.Rio
 	if !anchor.IsZero() && now.Sub(anchor) < p.ResultTimeout {
 		return p.store().ScheduleRiotPoll(ctx, tracked.MarketID, now.Add(p.ResultInterval), reason)
 	}
-	if err := p.store().AdvanceRiotMarket(ctx, tracked.MarketID, sqlite.RiotAbandoned, now, time.Time{}); err != nil {
+	if err := p.store().AdvanceRiotMarket(ctx, tracked.MarketID, domain.RiotAbandoned, now, time.Time{}); err != nil {
 		return err
 	}
 	p.log("gave up on League market %s (%s): %s", tracked.MarketID, tracked.MatchID, reason)
@@ -203,7 +202,7 @@ func (p *RiotPoller) rescheduleOrAbandon(ctx context.Context, tracked sqlite.Rio
 	return nil
 }
 
-func (p *RiotPoller) announceAbandoned(ctx context.Context, tracked sqlite.RiotMarket) {
+func (p *RiotPoller) announceAbandoned(ctx context.Context, tracked domain.RiotMarket) {
 	if p.Service.MarketChannelID == "" {
 		return
 	}
@@ -223,7 +222,7 @@ func (p *RiotPoller) announceAbandoned(ctx context.Context, tracked sqlite.RiotM
 // --------------------------------------------------------------- tracking ---
 
 func (p *RiotPoller) trackLive(ctx context.Context) error {
-	markets, err := p.store().DueRiotMarkets(ctx, sqlite.RiotWatching, p.now(), 10)
+	markets, err := p.store().DueRiotMarkets(ctx, domain.RiotWatching, p.now(), 10)
 	if err != nil {
 		return fmt.Errorf("list live Riot markets: %w", err)
 	}
@@ -236,14 +235,14 @@ func (p *RiotPoller) trackLive(ctx context.Context) error {
 	return failures
 }
 
-func (p *RiotPoller) trackOne(ctx context.Context, tracked sqlite.RiotMarket) error {
+func (p *RiotPoller) trackOne(ctx context.Context, tracked domain.RiotMarket) error {
 	now := p.now()
 	subjects, err := p.store().RiotMarketSubjects(ctx, tracked.MarketID)
 	if err != nil {
 		return err
 	}
 	if len(subjects) == 0 {
-		subjects = []sqlite.RiotSubject{{PUUID: tracked.SubjectPUUID, PlatformID: tracked.PlatformID}}
+		subjects = []domain.RiotSubject{{PUUID: tracked.SubjectPUUID, PlatformID: tracked.PlatformID}}
 	}
 	live, conclusive := false, false
 	var lastErr error
@@ -286,7 +285,7 @@ func (p *RiotPoller) trackOne(ctx context.Context, tracked sqlite.RiotMarket) er
 		// finished game.
 		return p.store().RecordTrackingPoll(ctx, tracked.MarketID, misses, now.Add(p.TrackingInterval))
 	}
-	if err := p.store().AdvanceRiotMarket(ctx, tracked.MarketID, sqlite.RiotAwaiting, now, now); err != nil {
+	if err := p.store().AdvanceRiotMarket(ctx, tracked.MarketID, domain.RiotAwaiting, now, now); err != nil {
 		return err
 	}
 	p.log("League game %s ended; awaiting the result", tracked.MatchID)
@@ -301,7 +300,7 @@ func (p *RiotPoller) discover(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("list Riot accounts: %w", err)
 	}
-	index := map[string]sqlite.RiotAccount{}
+	index := map[string]domain.RiotAccount{}
 	for _, account := range watched {
 		if account.AutoWatch {
 			index[account.PUUID] = account
@@ -346,7 +345,7 @@ func (p *RiotPoller) discover(ctx context.Context) error {
 // maybeOpenMarket applies the rules for whether a live game is worth a market:
 // a bettable queue, still early enough to bet on, at least one tracked member
 // in it, and nobody tracked on both teams.
-func (p *RiotPoller) maybeOpenMarket(ctx context.Context, game riot.LiveGame, index map[string]sqlite.RiotAccount) error {
+func (p *RiotPoller) maybeOpenMarket(ctx context.Context, game riot.LiveGame, index map[string]domain.RiotAccount) error {
 	now := p.now()
 	if !p.queueAllowed(game.QueueID) || game.StartedAt.IsZero() {
 		return nil
@@ -354,7 +353,7 @@ func (p *RiotPoller) maybeOpenMarket(ctx context.Context, game riot.LiveGame, in
 	if !now.Before(game.StartedAt.Add(p.BettingWindow)) {
 		return nil
 	}
-	subjects := []sqlite.RiotSubject{}
+	subjects := []domain.RiotSubject{}
 	teams := map[int]bool{}
 	seen := map[string]bool{}
 	for _, participant := range game.Participants {
@@ -364,7 +363,7 @@ func (p *RiotPoller) maybeOpenMarket(ctx context.Context, game riot.LiveGame, in
 		}
 		seen[account.DiscordUserID] = true
 		teams[participant.TeamID] = true
-		subjects = append(subjects, sqlite.RiotSubject{
+		subjects = append(subjects, domain.RiotSubject{
 			PUUID: account.PUUID, DiscordUserID: account.DiscordUserID,
 			DisplayName: accountName(account), PlatformID: account.PlatformID, TeamID: participant.TeamID,
 		})
@@ -385,12 +384,12 @@ func (p *RiotPoller) maybeOpenMarket(ctx context.Context, game riot.LiveGame, in
 	}
 	err := p.store().CreateRiotMarket(ctx, domain.CreateMarketRequest{
 		Market: market, ActorID: systemActor, RequestKey: "riot:open:" + game.MatchID, Now: now,
-	}, sqlite.RiotMarket{
+	}, domain.RiotMarket{
 		GameID: game.GameID, MatchID: game.MatchID, PlatformID: game.PlatformID,
 		RegionalRoute: riot.RegionalRoute(game.PlatformID), SubjectPUUID: subjects[0].PUUID,
 		GameStartedAt: game.StartedAt, NextPollAt: now.Add(p.TrackingInterval),
 	}, subjects)
-	if errors.Is(err, sqlite.ErrConflict) {
+	if errors.Is(err, domain.ErrConflict) {
 		return nil // Another pass already opened this game.
 	}
 	if err != nil {
@@ -416,7 +415,7 @@ func (p *RiotPoller) queueAllowed(queueID int) bool {
 	return false
 }
 
-func accountName(a sqlite.RiotAccount) string {
+func accountName(a domain.RiotAccount) string {
 	if a.DisplayName != "" {
 		return a.DisplayName
 	}
@@ -426,7 +425,7 @@ func accountName(a sqlite.RiotAccount) string {
 	return a.DiscordUserID
 }
 
-func subjectNames(subjects []sqlite.RiotSubject) string {
+func subjectNames(subjects []domain.RiotSubject) string {
 	names := make([]string, 0, len(subjects))
 	for _, subject := range subjects {
 		names = append(names, subject.DisplayName)

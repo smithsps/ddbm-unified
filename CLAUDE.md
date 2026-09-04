@@ -24,14 +24,17 @@ a legacy Elixir database into the Go schema.
 Ports and adapters. The direction of every import is inward.
 
 - **`internal/domain`** — pure rules, no I/O: vanity limits and day/week
-  windows, the legacy payout algorithm, the betting-record calculation.
+  windows, the legacy payout algorithm, the betting-record calculation, and
+  the row types the store persists.
 - **`internal/store/sqlite`** — the only SQL. Writers are serialized behind a
   process mutex and start with `BEGIN IMMEDIATE`.
 - **`internal/ports`** — the Discord and Clock boundaries. **No discordgo types
   here**: that is what lets the whole application layer be tested without a
   gateway.
 - **`internal/app`** — the application layer. Implements `ports.Handler`, owns
-  the reconciliation loop and the Discord projections. No SQL, no discordgo.
+  the reconciliation loop and the Discord projections, and defines the single
+  store interface. It imports domain, ports, riot, and the pure Discord
+  renderers; never sqlite or httpadmin. No SQL, no discordgo.
 - **`internal/discord`** — the discordgo adapter: dispatcher, REST, command
   definitions, and the pure board/menu renderers.
 - **`internal/riot`**, **`internal/httpadmin`**, **`internal/importer`**,
@@ -125,8 +128,9 @@ Migrations run automatically at startup; there is no separate migrate step.
 
 ## Go conventions
 
-- Errors wrap with `%w` and are matched with `errors.Is`. Sentinels live next to
-  the package that owns them (`sqlite.ErrNotFound`, `ports.ErrNotFound`).
+- Errors wrap with `%w` and are matched with `errors.Is`. Store sentinels live
+  in the domain package (`domain.ErrNotFound`); Discord lookup failures use
+  `ports.ErrNotFound`.
 - Money and market writes go through `Store.WithImmediateTx` so the balance
   check and the ledger row share one transaction.
 - **Never hold an open `*sql.Rows` across a write.** Drain the cursor into a

@@ -23,7 +23,7 @@ FROM bets WHERE market_id=? AND status IN ('escrowed','won','lost')`, marketID).
 // missing or behind the market's current revision, skipping ones in backoff.
 // The market revision is authoritative, so a state change never has to
 // remember to bump the projection row.
-func (s *Store) PendingProjections(ctx context.Context, guildID string, at time.Time, limit int) ([]MarketProjection, error) {
+func (s *Store) PendingProjections(ctx context.Context, guildID string, at time.Time, limit int) ([]domain.MarketProjection, error) {
 	if limit <= 0 {
 		limit = 25
 	}
@@ -37,9 +37,9 @@ ORDER BY p.updated_at LIMIT ?`, guildID, now(at), limit)
 		return nil, err
 	}
 	defer rows.Close()
-	out := []MarketProjection{}
+	out := []domain.MarketProjection{}
 	for rows.Next() {
-		var p MarketProjection
+		var p domain.MarketProjection
 		if err = rows.Scan(&p.MarketID, &p.ChannelID, &p.MessageID, &p.Nonce, &p.Status, &p.LastError, &p.DesiredRevision, &p.AppliedRevision, &p.Attempt); err != nil {
 			return nil, err
 		}
@@ -84,7 +84,7 @@ func (s *Store) VanityReceived(ctx context.Context, guildID, userID string) (map
 }
 
 // VanityTopRecipients ranks members by tokens received, all time.
-func (s *Store) VanityTopRecipients(ctx context.Context, guildID string, kind domain.VanityType, limit int) ([]VanityLeader, error) {
+func (s *Store) VanityTopRecipients(ctx context.Context, guildID string, kind domain.VanityType, limit int) ([]domain.VanityLeaderboardEntry, error) {
 	if limit <= 0 {
 		limit = 10
 	}
@@ -93,9 +93,9 @@ func (s *Store) VanityTopRecipients(ctx context.Context, guildID string, kind do
 		return nil, err
 	}
 	defer rows.Close()
-	out := []VanityLeader{}
+	out := []domain.VanityLeaderboardEntry{}
 	for rows.Next() {
-		var x VanityLeader
+		var x domain.VanityLeaderboardEntry
 		if err = rows.Scan(&x.UserID, &x.Claims); err != nil {
 			return nil, err
 		}
@@ -104,13 +104,7 @@ func (s *Store) VanityTopRecipients(ctx context.Context, guildID string, kind do
 	return out, rows.Err()
 }
 
-// MarketSummary is the admin listing projection.
-type MarketSummary struct {
-	ID, Title, State string
-	UpdatedAt        time.Time
-}
-
-func (s *Store) MarketSummaries(ctx context.Context, guildID string, limit int) ([]MarketSummary, error) {
+func (s *Store) MarketSummaries(ctx context.Context, guildID string, limit int) ([]domain.MarketSummary, error) {
 	if limit <= 0 {
 		limit = 50
 	}
@@ -119,9 +113,9 @@ func (s *Store) MarketSummaries(ctx context.Context, guildID string, limit int) 
 		return nil, err
 	}
 	defer rows.Close()
-	out := []MarketSummary{}
+	out := []domain.MarketSummary{}
 	for rows.Next() {
-		var x MarketSummary
+		var x domain.MarketSummary
 		var stamp string
 		if err = rows.Scan(&x.ID, &x.Title, &x.State, &stamp); err != nil {
 			return nil, err
@@ -140,7 +134,7 @@ func (s *Store) CheckSchema(ctx context.Context) error {
 		return err
 	}
 	if n == 0 {
-		return ErrNotFound
+		return domain.ErrNotFound
 	}
 	// count(*) always returns a row: an empty market table is healthy.
 	return s.db.QueryRowContext(ctx, "SELECT count(*) FROM markets").Scan(&n)

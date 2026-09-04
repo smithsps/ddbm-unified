@@ -109,7 +109,7 @@ func newPoller(t *testing.T) (*RiotPoller, *fakeRiot, *fakeDiscord, *sqlite.Stor
 
 func linkAccount(t *testing.T, store *sqlite.Store, clock *fixedClock, discordID, puuid, name string) {
 	t.Helper()
-	err := store.UpsertRiotAccount(context.Background(), sqlite.RiotAccount{
+	err := store.UpsertRiotAccount(context.Background(), domain.RiotAccount{
 		GuildID: testGuild, DiscordUserID: discordID, DisplayName: name, PUUID: puuid,
 		GameName: name, TagLine: "NA1", PlatformID: "NA1", RegionalRoute: "AMERICAS", AutoWatch: true,
 	}, clock.Now())
@@ -191,7 +191,7 @@ func TestDiscoverySkipsGamesItShouldNotBetOn(t *testing.T) {
 			if err := poller.Tick(ctx); err != nil {
 				t.Fatalf("tick: %v", err)
 			}
-			if _, err := store.GetMarket(ctx, testGuild, "lol-"+liveMatchID); !errors.Is(err, sqlite.ErrNotFound) {
+			if _, err := store.GetMarket(ctx, testGuild, "lol-"+liveMatchID); !errors.Is(err, domain.ErrNotFound) {
 				t.Fatalf("a market was opened anyway (err=%v)", err)
 			}
 			if fake.created != 0 {
@@ -217,7 +217,7 @@ func openLiveMarket(t *testing.T, poller *RiotPoller, api *fakeRiot, store *sqli
 	return marketID
 }
 
-func riotState(t *testing.T, store *sqlite.Store, marketID string) sqlite.RiotMarket {
+func riotState(t *testing.T, store *sqlite.Store, marketID string) domain.RiotMarket {
 	t.Helper()
 	tracked, err := store.GetRiotMarket(context.Background(), marketID)
 	if err != nil {
@@ -235,7 +235,7 @@ func TestTrackingNeedsTwoMissesBeforeCallingAGameOver(t *testing.T) {
 	if err := poller.Tick(ctx); err != nil {
 		t.Fatalf("tick while live: %v", err)
 	}
-	if tracked := riotState(t, store, marketID); tracked.State != sqlite.RiotWatching || tracked.TrackingMisses != 0 {
+	if tracked := riotState(t, store, marketID); tracked.State != domain.RiotWatching || tracked.TrackingMisses != 0 {
 		t.Fatalf("while live: state=%s misses=%d", tracked.State, tracked.TrackingMisses)
 	}
 	api.clearGame("puuid-alice")
@@ -243,14 +243,14 @@ func TestTrackingNeedsTwoMissesBeforeCallingAGameOver(t *testing.T) {
 	if err := poller.Tick(ctx); err != nil {
 		t.Fatalf("first miss: %v", err)
 	}
-	if tracked := riotState(t, store, marketID); tracked.State != sqlite.RiotWatching || tracked.TrackingMisses != 1 {
+	if tracked := riotState(t, store, marketID); tracked.State != domain.RiotWatching || tracked.TrackingMisses != 1 {
 		t.Fatalf("after one miss: state=%s misses=%d", tracked.State, tracked.TrackingMisses)
 	}
 	clock.advance(3 * time.Minute)
 	if err := poller.Tick(ctx); err != nil {
 		t.Fatalf("second miss: %v", err)
 	}
-	if tracked := riotState(t, store, marketID); tracked.State != sqlite.RiotAwaiting {
+	if tracked := riotState(t, store, marketID); tracked.State != domain.RiotAwaiting {
 		t.Fatalf("after two misses: state=%s, want awaiting_result", tracked.State)
 	}
 }
@@ -267,7 +267,7 @@ func TestSpectatorOutageIsNotEvidenceAGameEnded(t *testing.T) {
 		}
 	}
 	tracked := riotState(t, store, marketID)
-	if tracked.State != sqlite.RiotWatching || tracked.TrackingMisses != 0 {
+	if tracked.State != domain.RiotWatching || tracked.TrackingMisses != 0 {
 		t.Fatalf("an outage advanced the state machine: state=%s misses=%d", tracked.State, tracked.TrackingMisses)
 	}
 }
@@ -326,7 +326,7 @@ func TestMatchResultSettlesTheMarketAutomatically(t *testing.T) {
 	if err != nil || market.State != domain.MarketResolved || market.WinningSide != domain.SideWin {
 		t.Fatalf("market = %+v err=%v", market, err)
 	}
-	if tracked := riotState(t, store, marketID); tracked.State != sqlite.RiotSettled {
+	if tracked := riotState(t, store, marketID); tracked.State != domain.RiotSettled {
 		t.Fatalf("tracking state = %s, want settled", tracked.State)
 	}
 	if got, _ := store.Balance(ctx, testGuild, "backer"); got != 1100 {
@@ -384,14 +384,14 @@ func TestAMissingResultIsHandedToAHumanAfterTheTimeout(t *testing.T) {
 	if err := poller.Tick(ctx); err != nil {
 		t.Fatalf("tick: %v", err)
 	}
-	if tracked := riotState(t, store, marketID); tracked.State != sqlite.RiotAwaiting {
+	if tracked := riotState(t, store, marketID); tracked.State != domain.RiotAwaiting {
 		t.Fatalf("gave up too early: state=%s", tracked.State)
 	}
 	clock.advance(46 * time.Minute)
 	if err := poller.Tick(ctx); err != nil {
 		t.Fatalf("tick after the timeout: %v", err)
 	}
-	if tracked := riotState(t, store, marketID); tracked.State != sqlite.RiotAbandoned {
+	if tracked := riotState(t, store, marketID); tracked.State != domain.RiotAbandoned {
 		t.Fatalf("state = %s, want abandoned", tracked.State)
 	}
 	market, _ := store.GetMarket(ctx, testGuild, marketID)

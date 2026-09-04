@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/smithsps/ddbm-unified/internal/app"
 	"github.com/smithsps/ddbm-unified/internal/config"
 )
 
@@ -53,8 +54,8 @@ type fakeMarkets struct {
 	err       error
 }
 
-func (f *fakeMarkets) ListMarkets(context.Context) ([]Market, error) {
-	return []Market{{ID: "m1", Status: "open", UpdatedAt: time.Unix(0, 0)}}, f.err
+func (f *fakeMarkets) ListMarkets(context.Context) ([]app.MarketView, error) {
+	return []app.MarketView{{ID: "m1", Status: "open", UpdatedAt: time.Unix(0, 0)}}, f.err
 }
 func (f *fakeMarkets) RecoverMarket(_ context.Context, id, _ string, actor string) error {
 	f.recovered, f.actor = id, actor
@@ -236,7 +237,7 @@ func mustState(t *testing.T, location string) string {
 }
 
 type fakeRiotService struct {
-	accounts []RiotAccount
+	accounts []app.RiotAccountView
 	linked   [4]string
 	watched  string
 	watch    bool
@@ -244,7 +245,7 @@ type fakeRiotService struct {
 	err      error
 }
 
-func (f *fakeRiotService) ListAccounts(context.Context) ([]RiotAccount, error) {
+func (f *fakeRiotService) ListAccounts(context.Context) ([]app.RiotAccountView, error) {
 	return f.accounts, nil
 }
 func (f *fakeRiotService) LinkAccount(_ context.Context, user, riotID, platform, actor string) error {
@@ -308,7 +309,7 @@ func TestLinkingARiotAccountRequiresCSRF(t *testing.T) {
 }
 
 func TestRiotPageListsAccountsAndOffersTheOppositeWatchAction(t *testing.T) {
-	service := &fakeRiotService{accounts: []RiotAccount{
+	service := &fakeRiotService{accounts: []app.RiotAccountView{
 		{PUUID: "p1", DiscordUserID: "u1", DisplayName: "Alice", RiotID: "Alice#NA1", Platform: "NA1", AutoWatch: true, Status: "live"},
 	}}
 	s := newServer(t, Dependencies{Riot: service})
@@ -327,8 +328,8 @@ func TestRiotPageListsAccountsAndOffersTheOppositeWatchAction(t *testing.T) {
 
 // fakeRoleMenus records what the admin pages asked for.
 type fakeRoleMenus struct {
-	menus   []RoleMenu
-	roles   []GuildRole
+	menus   []app.RoleMenuView
+	roles   []app.GuildRoleView
 	created []string
 	added   []string
 	removed []int64
@@ -338,11 +339,11 @@ type fakeRoleMenus struct {
 	roleErr error
 }
 
-func (f *fakeRoleMenus) ListMenus(context.Context) ([]RoleMenu, error) {
+func (f *fakeRoleMenus) ListMenus(context.Context) ([]app.RoleMenuView, error) {
 	return f.menus, f.listErr
 }
 
-func (f *fakeRoleMenus) AvailableRoles(context.Context) ([]GuildRole, error) {
+func (f *fakeRoleMenus) AvailableRoles(context.Context) ([]app.GuildRoleView, error) {
 	return f.roles, f.roleErr
 }
 
@@ -384,9 +385,9 @@ func TestRoleMenuPagesAreAbsentWithoutAService(t *testing.T) {
 
 func TestTheRoleMenuPageShowsMenusAndTheirRoles(t *testing.T) {
 	service := &fakeRoleMenus{
-		menus: []RoleMenu{{ID: "m1", ChannelID: "c1", Title: "Chat Areas", MessageID: "msg-1", Published: true,
-			Options: []RoleMenuOption{{ID: 6, RoleID: "r1", RoleName: "Bakers", Label: "Bakers", Emoji: "\U0001F956"}}}},
-		roles: []GuildRole{{ID: "r1", Name: "Bakers"}, {ID: "r2", Name: "Football"}},
+		menus: []app.RoleMenuView{{ID: "m1", ChannelID: "c1", Title: "Chat Areas", MessageID: "msg-1", Published: true,
+			Options: []app.RoleMenuOptionView{{ID: 6, RoleID: "r1", RoleName: "Bakers", Label: "Bakers", Emoji: "\U0001F956"}}}},
+		roles: []app.GuildRoleView{{ID: "r1", Name: "Bakers"}, {ID: "r2", Name: "Football"}},
 	}
 	s := newServer(t, Dependencies{RoleMenus: service})
 	response := httptest.NewRecorder()
@@ -406,7 +407,7 @@ func TestTheRoleMenuPageShowsMenusAndTheirRoles(t *testing.T) {
 // free-text role ID rather than failing.
 func TestTheRoleMenuPageSurvivesADiscordOutage(t *testing.T) {
 	service := &fakeRoleMenus{
-		menus:   []RoleMenu{{ID: "m1", ChannelID: "c1", Title: "Chat Areas"}},
+		menus:   []app.RoleMenuView{{ID: "m1", ChannelID: "c1", Title: "Chat Areas"}},
 		roleErr: errors.New("discord is offline"),
 	}
 	s := newServer(t, Dependencies{RoleMenus: service})

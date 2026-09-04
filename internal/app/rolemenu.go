@@ -8,8 +8,8 @@ import (
 	"time"
 
 	"github.com/smithsps/ddbm-unified/internal/discord"
+	"github.com/smithsps/ddbm-unified/internal/domain"
 	"github.com/smithsps/ddbm-unified/internal/ports"
-	"github.com/smithsps/ddbm-unified/internal/store/sqlite"
 )
 
 // CreateRoleMenu stores a new menu and returns its id. The id and nonce are
@@ -24,7 +24,7 @@ func (s *Service) CreateRoleMenu(ctx context.Context, channelID, title, descript
 	if err != nil {
 		return "", err
 	}
-	menu := sqlite.RoleMenu{
+	menu := domain.RoleMenu{
 		ID: id, GuildID: s.GuildID, ChannelID: channelID,
 		Title: strings.TrimSpace(title), Description: strings.TrimSpace(description), Nonce: nonce,
 	}
@@ -42,7 +42,7 @@ func (s *Service) ProjectRoleMenu(ctx context.Context, menuID string) error {
 		return err
 	}
 	if menu.GuildID != s.GuildID {
-		return sqlite.ErrNotFound
+		return domain.ErrNotFound
 	}
 	message := discord.RenderRoleMenuBoard(roleMenuBoard(menu, nil))
 	now := s.now()
@@ -75,7 +75,7 @@ func (s *Service) ProjectRoleMenu(ctx context.Context, menuID string) error {
 	return s.Store.UpdateRoleMenuProjection(ctx, updated, now)
 }
 
-func (s *Service) failRoleMenu(ctx context.Context, menu sqlite.RoleMenu, cause error, at time.Time) error {
+func (s *Service) failRoleMenu(ctx context.Context, menu domain.RoleMenu, cause error, at time.Time) error {
 	menu.Attempt++
 	menu.Status = "error"
 	menu.LastError = cause.Error()
@@ -95,7 +95,7 @@ func (s *Service) DeleteRoleMenu(ctx context.Context, menuID string) error {
 		return err
 	}
 	if menu.GuildID != s.GuildID {
-		return sqlite.ErrNotFound
+		return domain.ErrNotFound
 	}
 	if err := s.Store.DeleteRoleMenu(ctx, s.GuildID, menuID); err != nil {
 		return err
@@ -150,7 +150,7 @@ func (s *Service) roleMenuComponent(ctx context.Context, in ports.Interaction, a
 // toggleRole adds or removes one role. The requested role must be an option on
 // the menu: a custom ID is user-supplied data, so without this check a crafted
 // button would grant any role the bot can hand out.
-func (s *Service) toggleRole(ctx context.Context, in ports.Interaction, menu sqlite.RoleMenu, held []string, roleID string) error {
+func (s *Service) toggleRole(ctx context.Context, in ports.Interaction, menu domain.RoleMenu, held []string, roleID string) error {
 	option, ok := roleMenuOption(menu, roleID)
 	if !ok {
 		return s.reply(ctx, in, "That role is not on this menu.")
@@ -182,14 +182,14 @@ func (s *Service) toggleRole(ctx context.Context, in ports.Interaction, menu sql
 	return s.showRolePanel(ctx, in, menu, updated)
 }
 
-func (s *Service) showRolePanel(ctx context.Context, in ports.Interaction, menu sqlite.RoleMenu, held []string) error {
+func (s *Service) showRolePanel(ctx context.Context, in ports.Interaction, menu domain.RoleMenu, held []string) error {
 	message := discord.RenderRolePanel(roleMenuBoard(menu, held))
 	return s.Discord.EditOriginalResponse(ctx, in, message)
 }
 
 // roleMenuBoard converts a stored menu into the render model. A non-nil held
 // list marks which roles the viewing member already has.
-func roleMenuBoard(menu sqlite.RoleMenu, held []string) discord.RoleMenuBoard {
+func roleMenuBoard(menu domain.RoleMenu, held []string) discord.RoleMenuBoard {
 	board := discord.RoleMenuBoard{
 		Identity:    discord.RoleMenuIdentity{MenuID: menu.ID, Nonce: menu.Nonce},
 		Title:       menu.Title,
@@ -204,13 +204,13 @@ func roleMenuBoard(menu sqlite.RoleMenu, held []string) discord.RoleMenuBoard {
 	return board
 }
 
-func roleMenuOption(menu sqlite.RoleMenu, roleID string) (sqlite.RoleMenuOption, bool) {
+func roleMenuOption(menu domain.RoleMenu, roleID string) (domain.RoleMenuOption, bool) {
 	for _, option := range menu.Options {
 		if option.RoleID == roleID {
 			return option, true
 		}
 	}
-	return sqlite.RoleMenuOption{}, false
+	return domain.RoleMenuOption{}, false
 }
 
 func containsString(values []string, want string) bool {

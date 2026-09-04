@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/smithsps/ddbm-unified/internal/discord"
+	"github.com/smithsps/ddbm-unified/internal/domain"
 	"github.com/smithsps/ddbm-unified/internal/ports"
 	"github.com/smithsps/ddbm-unified/internal/store/sqlite"
 )
@@ -356,7 +357,7 @@ func seedMenu(t *testing.T, svc *Service, store *sqlite.Store, roleID, label str
 	if err != nil {
 		t.Fatalf("create menu: %v", err)
 	}
-	err = store.AddRoleMenuOption(ctx, testGuild, sqlite.RoleMenuOption{
+	err = store.AddRoleMenuOption(ctx, testGuild, domain.RoleMenuOption{
 		MenuID: menuID, RoleID: roleID, Label: label,
 	}, svc.now())
 	if err != nil {

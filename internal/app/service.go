@@ -12,7 +12,6 @@ import (
 	"github.com/smithsps/ddbm-unified/internal/discord"
 	"github.com/smithsps/ddbm-unified/internal/domain"
 	"github.com/smithsps/ddbm-unified/internal/ports"
-	"github.com/smithsps/ddbm-unified/internal/store/sqlite"
 )
 
 // Service implements ports.Handler. The dispatcher has already acknowledged
@@ -149,7 +148,7 @@ func (s *Service) rememberMember(ctx context.Context, in ports.Interaction) {
 	if in.User.ID == "" || name == "" {
 		return
 	}
-	if err := s.Store.UpsertGuildMember(ctx, sqlite.GuildMember{
+	if err := s.Store.UpsertGuildMember(ctx, domain.GuildMember{
 		GuildID: s.GuildID, UserID: in.User.ID, DisplayName: name, UpdatedAt: s.now(),
 	}); err != nil {
 		s.log("could not cache member %s: %v", in.User.ID, err)
@@ -174,7 +173,7 @@ func (s *Service) give(ctx context.Context, in ports.Interaction) error {
 		GuildID: s.GuildID, GiverID: in.User.ID, RecipientID: recipient,
 		Type: kind, RequestKey: "give:" + in.ID, Now: s.now(),
 	})
-	if errors.Is(err, sqlite.ErrConflict) {
+	if errors.Is(err, domain.ErrConflict) {
 		return s.reply(ctx, in, "You have used up your **%s** tokens for now.", kind)
 	}
 	if err != nil {
@@ -375,11 +374,11 @@ func (s *Service) placeBet(ctx context.Context, in ports.Interaction, marketID, 
 		Amount: amount, RequestKey: "bet:" + in.ID, Now: s.now(),
 	})
 	switch {
-	case errors.Is(err, sqlite.ErrNotFound):
+	case errors.Is(err, domain.ErrNotFound):
 		return s.reply(ctx, in, "No such market.")
-	case errors.Is(err, sqlite.ErrInsufficientFunds):
+	case errors.Is(err, domain.ErrInsufficientFunds):
 		return s.reply(ctx, in, "You do not have enough coins for that.")
-	case errors.Is(err, sqlite.ErrConflict):
+	case errors.Is(err, domain.ErrConflict):
 		return s.reply(ctx, in, "Betting is closed, or you are already on the other side.")
 	case err != nil:
 		return s.fail(ctx, in, "place your bet", err)
@@ -405,7 +404,7 @@ func (s *Service) lockMarket(ctx context.Context, in ports.Interaction, marketID
 		GuildID: s.GuildID, MarketID: marketID, ActorID: in.User.ID,
 		RequestKey: "lock:" + in.ID, Now: s.now(),
 	})
-	if errors.Is(err, sqlite.ErrConflict) {
+	if errors.Is(err, domain.ErrConflict) {
 		return s.reply(ctx, in, "That market is not open.")
 	}
 	if err != nil {
@@ -430,10 +429,10 @@ func (s *Service) resolveMarket(ctx context.Context, in ports.Interaction, marke
 		GuildID: s.GuildID, MarketID: marketID, ActorID: in.User.ID,
 		WinningSide: outcome, RequestKey: "resolve:" + in.ID, Now: now,
 	})
-	if errors.Is(err, sqlite.ErrConflict) {
+	if errors.Is(err, domain.ErrConflict) {
 		return s.reply(ctx, in, "That market cannot be resolved right now.")
 	}
-	if errors.Is(err, sqlite.ErrNotFound) {
+	if errors.Is(err, domain.ErrNotFound) {
 		return s.reply(ctx, in, "No such market.")
 	}
 	if err != nil {
@@ -463,7 +462,7 @@ const systemActor = "system"
 
 func (s *Service) confirmMarket(ctx context.Context, in ports.Interaction, marketID string) error {
 	market, err := s.Store.GetMarket(ctx, s.GuildID, marketID)
-	if errors.Is(err, sqlite.ErrNotFound) {
+	if errors.Is(err, domain.ErrNotFound) {
 		return s.reply(ctx, in, "No such market.")
 	}
 	if err != nil {
@@ -476,7 +475,7 @@ func (s *Service) confirmMarket(ctx context.Context, in ports.Interaction, marke
 		GuildID: s.GuildID, MarketID: marketID, ActorID: in.User.ID,
 		RequestKey: "confirm:" + in.ID, Now: s.now(),
 	})
-	if errors.Is(err, sqlite.ErrConflict) {
+	if errors.Is(err, domain.ErrConflict) {
 		return s.reply(ctx, in, "Someone other than whoever called the outcome has to confirm it.")
 	}
 	if err != nil {
@@ -494,7 +493,7 @@ func (s *Service) cancelMarket(ctx context.Context, in ports.Interaction, market
 		GuildID: s.GuildID, MarketID: marketID, ActorID: in.User.ID,
 		RequestKey: "cancel:" + in.ID, Now: s.now(),
 	})
-	if errors.Is(err, sqlite.ErrConflict) {
+	if errors.Is(err, domain.ErrConflict) {
 		return s.reply(ctx, in, "That market is already finished.")
 	}
 	if err != nil {
@@ -513,7 +512,7 @@ func (s *Service) requireManager(ctx context.Context, in ports.Interaction, mark
 		return nil
 	}
 	creator, err := s.Store.MarketCreator(ctx, s.GuildID, marketID)
-	if errors.Is(err, sqlite.ErrNotFound) {
+	if errors.Is(err, domain.ErrNotFound) {
 		return errors.New("No such market.")
 	}
 	if err != nil {

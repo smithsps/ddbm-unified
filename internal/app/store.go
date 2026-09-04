@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/smithsps/ddbm-unified/internal/domain"
-	"github.com/smithsps/ddbm-unified/internal/store/sqlite"
 )
 
 // Store is everything the application needs from durable storage. The sqlite
@@ -23,12 +22,12 @@ type Store interface {
 	ClaimVanity(context.Context, domain.VanityClaimRequest) error
 	VanityTotals(ctx context.Context, guildID, userID string, kind domain.VanityType, at time.Time) (daily, weekly int, err error)
 	VanityReceived(ctx context.Context, guildID, userID string) (map[domain.VanityType]int, error)
-	VanityTopRecipients(ctx context.Context, guildID string, kind domain.VanityType, limit int) ([]sqlite.VanityLeader, error)
+	VanityTopRecipients(ctx context.Context, guildID string, kind domain.VanityType, limit int) ([]domain.VanityLeaderboardEntry, error)
 
 	CreateMarket(context.Context, domain.CreateMarketRequest) error
 	GetMarket(ctx context.Context, guildID, id string) (domain.Market, error)
 	MarketTotals(ctx context.Context, marketID string) (win, lose int64, bettors int, err error)
-	MarketSummaries(ctx context.Context, guildID string, limit int) ([]sqlite.MarketSummary, error)
+	MarketSummaries(ctx context.Context, guildID string, limit int) ([]domain.MarketSummary, error)
 	MarketCreator(ctx context.Context, guildID, marketID string) (string, error)
 	BetExists(ctx context.Context, marketID, userID string) (bool, error)
 	PlaceBet(context.Context, domain.PlaceBetRequest) (domain.Bet, error)
@@ -38,10 +37,10 @@ type Store interface {
 	ConfirmMarket(context.Context, domain.ConfirmMarketRequest) ([]domain.Settlement, error)
 	CancelMarket(context.Context, domain.CancelMarketRequest) error
 
-	ClaimMarketProjection(ctx context.Context, p sqlite.MarketProjection, at time.Time) error
-	GetMarketProjection(ctx context.Context, marketID string) (sqlite.MarketProjection, error)
-	UpdateMarketProjection(ctx context.Context, p sqlite.MarketProjection, at time.Time) error
-	PendingProjections(ctx context.Context, guildID string, at time.Time, limit int) ([]sqlite.MarketProjection, error)
+	ClaimMarketProjection(ctx context.Context, p domain.MarketProjection, at time.Time) error
+	GetMarketProjection(ctx context.Context, marketID string) (domain.MarketProjection, error)
+	UpdateMarketProjection(ctx context.Context, p domain.MarketProjection, at time.Time) error
+	PendingProjections(ctx context.Context, guildID string, at time.Time, limit int) ([]domain.MarketProjection, error)
 	TouchProjection(ctx context.Context, marketID string, at time.Time) error
 	ResetProjection(ctx context.Context, marketID string, at time.Time) error
 
@@ -50,46 +49,46 @@ type Store interface {
 	ResetHour() int
 
 	// League auto-betting.
-	ListRiotAccounts(ctx context.Context, guildID string) ([]sqlite.RiotAccount, error)
-	DueRiotAccounts(ctx context.Context, guildID string, at time.Time, limit int) ([]sqlite.RiotAccount, error)
-	UpsertRiotAccount(ctx context.Context, a sqlite.RiotAccount, at time.Time) error
+	ListRiotAccounts(ctx context.Context, guildID string) ([]domain.RiotAccount, error)
+	DueRiotAccounts(ctx context.Context, guildID string, at time.Time, limit int) ([]domain.RiotAccount, error)
+	UpsertRiotAccount(ctx context.Context, a domain.RiotAccount, at time.Time) error
 	SetRiotAutoWatch(ctx context.Context, guildID, puuid string, watch bool, at time.Time) error
 	DeleteRiotAccount(ctx context.Context, guildID, puuid string) error
 	RecordRiotPoll(ctx context.Context, guildID, puuid, status, failure string, at, next time.Time) error
 	DeferRiotAccount(ctx context.Context, guildID, puuid string, until time.Time) error
-	CreateRiotMarket(ctx context.Context, r domain.CreateMarketRequest, riot sqlite.RiotMarket, subjects []sqlite.RiotSubject) error
-	DueRiotMarkets(ctx context.Context, state string, at time.Time, limit int) ([]sqlite.RiotMarket, error)
-	GetRiotMarket(ctx context.Context, marketID string) (sqlite.RiotMarket, error)
-	RiotMarketSubjects(ctx context.Context, marketID string) ([]sqlite.RiotSubject, error)
+	CreateRiotMarket(ctx context.Context, r domain.CreateMarketRequest, riot domain.RiotMarket, subjects []domain.RiotSubject) error
+	DueRiotMarkets(ctx context.Context, state string, at time.Time, limit int) ([]domain.RiotMarket, error)
+	GetRiotMarket(ctx context.Context, marketID string) (domain.RiotMarket, error)
+	RiotMarketSubjects(ctx context.Context, marketID string) ([]domain.RiotSubject, error)
 	ScheduleRiotPoll(ctx context.Context, marketID string, next time.Time, failure string) error
 	RecordTrackingPoll(ctx context.Context, marketID string, misses int, next time.Time) error
 	AdvanceRiotMarket(ctx context.Context, marketID, state string, at, next time.Time) error
 
 	// Role menus.
-	CreateRoleMenu(ctx context.Context, m sqlite.RoleMenu, at time.Time) error
+	CreateRoleMenu(ctx context.Context, m domain.RoleMenu, at time.Time) error
 	UpdateRoleMenu(ctx context.Context, guildID, id, title, description string, at time.Time) error
 	DeleteRoleMenu(ctx context.Context, guildID, id string) error
-	AddRoleMenuOption(ctx context.Context, guildID string, o sqlite.RoleMenuOption, at time.Time) error
+	AddRoleMenuOption(ctx context.Context, guildID string, o domain.RoleMenuOption, at time.Time) error
 	DeleteRoleMenuOption(ctx context.Context, guildID, menuID string, optionID int64, at time.Time) error
-	GetRoleMenu(ctx context.Context, id string) (sqlite.RoleMenu, error)
-	ListRoleMenus(ctx context.Context, guildID string) ([]sqlite.RoleMenu, error)
-	PendingRoleMenus(ctx context.Context, guildID string, at time.Time, limit int) ([]sqlite.RoleMenu, error)
-	UpdateRoleMenuProjection(ctx context.Context, m sqlite.RoleMenu, at time.Time) error
+	GetRoleMenu(ctx context.Context, id string) (domain.RoleMenu, error)
+	ListRoleMenus(ctx context.Context, guildID string) ([]domain.RoleMenu, error)
+	PendingRoleMenus(ctx context.Context, guildID string, at time.Time, limit int) ([]domain.RoleMenu, error)
+	UpdateRoleMenuProjection(ctx context.Context, m domain.RoleMenu, at time.Time) error
 	ResetRoleMenuProjection(ctx context.Context, id string, at time.Time) error
 
 	// Betting alert subscriptions and the betting records.
 	EnableBettingAlert(ctx context.Context, guildID, userID string, expiresAt, at time.Time) error
 	DisableBettingAlert(ctx context.Context, guildID, userID string) (bool, error)
 	MarkAlertRoleApplied(ctx context.Context, guildID, userID string, applied bool, at time.Time) error
-	ActiveAlerts(ctx context.Context, guildID string, at time.Time) ([]sqlite.BettingAlert, error)
-	ExpiredAlerts(ctx context.Context, guildID string, at time.Time) ([]sqlite.BettingAlert, error)
+	ActiveAlerts(ctx context.Context, guildID string, at time.Time) ([]domain.BettingAlert, error)
+	ExpiredAlerts(ctx context.Context, guildID string, at time.Time) ([]domain.BettingAlert, error)
 	RecordPicks(ctx context.Context, guildID string) ([]domain.RecordPick, error)
-	ListRecordHolders(ctx context.Context, guildID string) ([]sqlite.RecordHolder, error)
-	UpsertRecordHolder(ctx context.Context, h sqlite.RecordHolder, at time.Time) error
+	ListRecordHolders(ctx context.Context, guildID string) ([]domain.RecordHolder, error)
+	UpsertRecordHolder(ctx context.Context, h domain.RecordHolder, at time.Time) error
 	DeactivateRecordHolder(ctx context.Context, guildID, record string, at time.Time) error
 	MarkRecordRole(ctx context.Context, guildID, record, userID string, at time.Time) error
 
-	UpsertGuildMember(context.Context, sqlite.GuildMember) error
+	UpsertGuildMember(context.Context, domain.GuildMember) error
 	DisplayName(ctx context.Context, guildID, userID string) (string, error)
 	CheckSchema(context.Context) error
 }

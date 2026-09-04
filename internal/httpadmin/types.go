@@ -5,7 +5,8 @@ package httpadmin
 
 import (
 	"context"
-	"time"
+
+	"github.com/smithsps/ddbm-unified/internal/app"
 )
 
 // Identity is the minimal data returned by Discord's identify scope.
@@ -33,16 +34,9 @@ type EconomyService interface {
 	AdjustBalance(ctx context.Context, discordUserID string, amount int64, reason, actorID string) error
 }
 
-// Market is the small projection needed by the listing page.
-type Market struct {
-	ID        string
-	Status    string
-	UpdatedAt time.Time
-}
-
 // MarketService provides only the two admin use cases supported here.
 type MarketService interface {
-	ListMarkets(context.Context) ([]Market, error)
+	ListMarkets(context.Context) ([]app.MarketView, error)
 	RecoverMarket(ctx context.Context, matchID, reason, actorID string) error
 }
 
@@ -58,51 +52,22 @@ type DiscordStatusProvider interface {
 	DiscordStatus(context.Context) (string, error)
 }
 
-// RiotAccount is the League link shown on the admin page.
-type RiotAccount struct {
-	PUUID, DiscordUserID, DisplayName string
-	RiotID, Platform                  string
-	AutoWatch                         bool
-	Status, LastError                 string
-	LastCheckedAt                     time.Time
-}
-
 // RiotService manages the League accounts auto-betting watches. It is
 // optional: when it is nil the admin UI hides League entirely, which is what
 // happens with no Riot API key.
 type RiotService interface {
-	ListAccounts(context.Context) ([]RiotAccount, error)
+	ListAccounts(context.Context) ([]app.RiotAccountView, error)
 	LinkAccount(ctx context.Context, discordUserID, riotID, platform, actorID string) error
 	SetAutoWatch(ctx context.Context, puuid string, watch bool, actorID string) error
 	UnlinkAccount(ctx context.Context, puuid, actorID string) error
-}
-
-// RoleMenu is one self-service role picker as the admin page shows it.
-type RoleMenu struct {
-	ID, ChannelID, Title, Description string
-	MessageID, Status, LastError      string
-	Published                         bool
-	Options                           []RoleMenuOption
-}
-
-type RoleMenuOption struct {
-	ID           int64
-	RoleID       string
-	RoleName     string
-	Label, Emoji string
-}
-
-// GuildRole is a role the bot may offer on a menu.
-type GuildRole struct {
-	ID, Name string
 }
 
 // RoleMenuService manages self-service role menus. Like RiotService it is
 // optional: a nil value hides the whole section, which is what happens when
 // the process runs without a Discord gateway.
 type RoleMenuService interface {
-	ListMenus(context.Context) ([]RoleMenu, error)
-	AvailableRoles(context.Context) ([]GuildRole, error)
+	ListMenus(context.Context) ([]app.RoleMenuView, error)
+	AvailableRoles(context.Context) ([]app.GuildRoleView, error)
 	CreateMenu(ctx context.Context, channelID, title, description, actorID string) (string, error)
 	DeleteMenu(ctx context.Context, menuID, actorID string) error
 	AddOption(ctx context.Context, menuID, roleID, label, emoji, actorID string) error

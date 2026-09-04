@@ -23,6 +23,13 @@ type VanityClaimRequest struct {
 	Now                           time.Time
 }
 
+// VanityLeaderboardEntry is a member ranked by tokens received. The longer
+// name avoids colliding with VanityLeader, the existing vanity-token kind.
+type VanityLeaderboardEntry struct {
+	UserID string
+	Claims int
+}
+
 func (r VanityClaimRequest) Valid() error {
 	if r.GuildID == "" || r.GiverID == "" || r.RecipientID == "" || r.RequestKey == "" {
 		return fmt.Errorf("guild, giver, recipient, and request key are required")

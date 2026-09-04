@@ -22,12 +22,6 @@ import (
 //go:embed migrations/*.sql
 var migrationFiles embed.FS
 
-var (
-	ErrNotFound          = errors.New("sqlite store: not found")
-	ErrConflict          = errors.New("sqlite store: conflicting operation")
-	ErrInsufficientFunds = errors.New("sqlite store: insufficient funds")
-)
-
 type Store struct {
 	db        *sql.DB
 	writeMu   sync.Mutex

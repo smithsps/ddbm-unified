@@ -25,6 +25,12 @@ type Market struct {
 	CreatedAt, LocksAt, ResolvedAt, ConfirmedAt time.Time
 }
 
+// MarketSummary is the admin listing projection.
+type MarketSummary struct {
+	ID, Title, State string
+	UpdatedAt        time.Time
+}
+
 func (m Market) Valid() error {
 	if m.ID == "" || m.GuildID == "" || m.Title == "" || m.CreatedBy == "" || m.WinLabel == "" || m.LoseLabel == "" || m.WinLabel == m.LoseLabel {
 		return errors.New("market requires id, guild, creator, title, and distinct win/lose labels")

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/smithsps/ddbm-unified/internal/app"
 	"github.com/smithsps/ddbm-unified/internal/config"
 	"github.com/smithsps/ddbm-unified/internal/ports"
 	"github.com/smithsps/ddbm-unified/internal/riot"
@@ -121,11 +122,11 @@ func (s *Server) Router() http.Handler {
 
 type page struct {
 	Title, UserID, CSRF, Notice, Error string
-	Markets                            []Market
-	RiotAccounts                       []RiotAccount
+	Markets                            []app.MarketView
+	RiotAccounts                       []app.RiotAccountView
 	Platforms                          []string
-	RoleMenus                          []RoleMenu
-	GuildRoles                         []GuildRole
+	RoleMenus                          []app.RoleMenuView
+	GuildRoles                         []app.GuildRoleView
 	// RiotEnabled and RolesEnabled drive the navigation links. A section whose
 	// dependency was not supplied is hidden rather than rendered broken.
 	RiotEnabled  bool

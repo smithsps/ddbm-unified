@@ -58,7 +58,7 @@ func (s *Store) creditConn(ctx context.Context, c *sql.Conn, r domain.CreditRequ
 		return out, e
 	}
 	if n == 0 {
-		return out, ErrInsufficientFunds
+		return out, domain.ErrInsufficientFunds
 	}
 	res, e = c.ExecContext(ctx, "INSERT INTO coin_ledger(guild_id,account,amount,reason,ref,request_key,created_at) VALUES(?,?,?,?,?,?,?)", r.GuildID, r.UserID, r.Amount, r.Kind, r.Reference, r.RequestKey, stamp)
 	if e != nil {
@@ -124,7 +124,7 @@ func (s *Store) ClaimVanity(ctx context.Context, r domain.VanityClaimRequest) er
 			return err
 		}
 		if !domain.CanClaimVanity(r.Type, daily, weekly) {
-			return ErrConflict
+			return domain.ErrConflict
 		}
 		_, err = c.ExecContext(ctx, "INSERT INTO vanity_claims(guild_id,giver_id,recipient_id,kind,request_key,claimed_at,daily_window,weekly_window) VALUES(?,?,?,?,?,?,?,?)", r.GuildID, r.GiverID, r.RecipientID, r.Type, r.RequestKey, now(r.Now), d, w)
 		return err
@@ -139,9 +139,4 @@ func (s *Store) VanityTotals(ctx context.Context, guildID, userID string, kind d
 	}
 	err = s.db.QueryRowContext(ctx, "SELECT count(*) FROM vanity_claims WHERE guild_id=? AND giver_id=? AND kind=? AND weekly_window=?", guildID, userID, kind, w).Scan(&weekly)
 	return
-}
-
-type VanityLeader struct {
-	UserID string
-	Claims int
 }

@@ -9,7 +9,6 @@ import (
 
 	"github.com/smithsps/ddbm-unified/internal/domain"
 	"github.com/smithsps/ddbm-unified/internal/ports"
-	"github.com/smithsps/ddbm-unified/internal/store/sqlite"
 )
 
 // ---------------------------------------------------------- alert role ---
@@ -133,7 +132,7 @@ func (s *Service) RecalculateRecords(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("read record holders: %w", err)
 	}
-	held := map[string]sqlite.RecordHolder{}
+	held := map[string]domain.RecordHolder{}
 	for _, holder := range existing {
 		held[holder.Record] = holder
 	}
@@ -146,7 +145,7 @@ func (s *Service) RecalculateRecords(ctx context.Context) error {
 			if stored && current.Active && current.UserID == candidate.UserID && current.Metric == candidate.Metric {
 				continue
 			}
-			err = s.Store.UpsertRecordHolder(ctx, sqlite.RecordHolder{
+			err = s.Store.UpsertRecordHolder(ctx, domain.RecordHolder{
 				GuildID: s.GuildID, Record: string(record), UserID: candidate.UserID,
 				Metric: candidate.Metric, Details: candidate.Details, Active: true,
 			}, now)
@@ -216,7 +215,7 @@ func (s *Service) showRecords(ctx context.Context, in ports.Interaction) error {
 	if err != nil {
 		return s.fail(ctx, in, "read the betting records", err)
 	}
-	byRecord := map[string]sqlite.RecordHolder{}
+	byRecord := map[string]domain.RecordHolder{}
 	for _, holder := range holders {
 		if holder.Active {
 			byRecord[holder.Record] = holder

@@ -9,43 +9,7 @@ import (
 	"github.com/smithsps/ddbm-unified/internal/domain"
 )
 
-// Riot market polling states. The market's own state stays the authority on
-// betting and settlement; this tracks only where the poller is.
-const (
-	RiotWatching  = "watching"
-	RiotAwaiting  = "awaiting_result"
-	RiotSettled   = "settled"
-	RiotAbandoned = "abandoned"
-)
-
-// RiotAccount links a Discord member to one League account.
-type RiotAccount struct {
-	ID                                  int64
-	GuildID, DiscordUserID, DisplayName string
-	PUUID, GameName, TagLine            string
-	PlatformID, RegionalRoute           string
-	AutoWatch                           bool
-	SpectatorStatus, LastError          string
-	LastCheckedAt, NextPollAt           time.Time
-}
-
-// RiotMarket is the polling state for one auto-opened League market.
-type RiotMarket struct {
-	MarketID, GameID, MatchID      string
-	PlatformID, RegionalRoute      string
-	SubjectPUUID, State, LastError string
-	TrackingMisses                 int
-	GameStartedAt, GameEndedAt     time.Time
-	NextPollAt, CreatedAt          time.Time
-}
-
-// RiotSubject is one linked member playing in a watched game.
-type RiotSubject struct {
-	PUUID, DiscordUserID, DisplayName, PlatformID string
-	TeamID                                        int
-}
-
-func (s *Store) UpsertRiotAccount(ctx context.Context, a RiotAccount, at time.Time) error {
+func (s *Store) UpsertRiotAccount(ctx context.Context, a domain.RiotAccount, at time.Time) error {
 	if a.GuildID == "" || a.DiscordUserID == "" || a.PUUID == "" || a.PlatformID == "" || a.RegionalRoute == "" {
 		return errors.New("a Riot account needs a guild, member, puuid, platform, and route")
 	}
@@ -60,7 +24,7 @@ ON CONFLICT(guild_id,puuid) DO UPDATE SET
 	return err
 }
 
-func (s *Store) ListRiotAccounts(ctx context.Context, guildID string) ([]RiotAccount, error) {
+func (s *Store) ListRiotAccounts(ctx context.Context, guildID string) ([]domain.RiotAccount, error) {
 	rows, err := s.db.QueryContext(ctx, `
 SELECT id,guild_id,discord_user_id,display_name,puuid,game_name,tag_line,platform_id,regional_route,auto_watch,spectator_status,last_error,coalesce(last_checked_at,''),coalesce(next_poll_at,'')
 FROM riot_accounts WHERE guild_id=? ORDER BY display_name,game_name,id`, guildID)
@@ -72,7 +36,7 @@ FROM riot_accounts WHERE guild_id=? ORDER BY display_name,game_name,id`, guildID
 }
 
 // DueRiotAccounts returns watched accounts whose next spectator poll is due.
-func (s *Store) DueRiotAccounts(ctx context.Context, guildID string, at time.Time, limit int) ([]RiotAccount, error) {
+func (s *Store) DueRiotAccounts(ctx context.Context, guildID string, at time.Time, limit int) ([]domain.RiotAccount, error) {
 	if limit <= 0 {
 		limit = 40
 	}
@@ -88,10 +52,10 @@ ORDER BY next_poll_at IS NOT NULL, next_poll_at, id LIMIT ?`, guildID, now(at), 
 	return scanRiotAccounts(rows)
 }
 
-func scanRiotAccounts(rows *sql.Rows) ([]RiotAccount, error) {
-	out := []RiotAccount{}
+func scanRiotAccounts(rows *sql.Rows) ([]domain.RiotAccount, error) {
+	out := []domain.RiotAccount{}
 	for rows.Next() {
-		var a RiotAccount
+		var a domain.RiotAccount
 		var watch int
 		var checked, next string
 		if err := rows.Scan(&a.ID, &a.GuildID, &a.DiscordUserID, &a.DisplayName, &a.PUUID, &a.GameName, &a.TagLine, &a.PlatformID, &a.RegionalRoute, &watch, &a.SpectatorStatus, &a.LastError, &checked, &next); err != nil {
@@ -129,8 +93,8 @@ func (s *Store) DeferRiotAccount(ctx context.Context, guildID, puuid string, unt
 
 // CreateRiotMarket opens a market and its Riot tracking row in one
 // transaction, so a crash can never leave a market nothing will ever settle.
-// It reports ErrConflict when the game already has a market.
-func (s *Store) CreateRiotMarket(ctx context.Context, r domain.CreateMarketRequest, riot RiotMarket, subjects []RiotSubject) error {
+// It reports domain.ErrConflict when the game already has a market.
+func (s *Store) CreateRiotMarket(ctx context.Context, r domain.CreateMarketRequest, riot domain.RiotMarket, subjects []domain.RiotSubject) error {
 	if err := r.Market.Valid(); err != nil {
 		return err
 	}
@@ -146,7 +110,7 @@ func (s *Store) CreateRiotMarket(ctx context.Context, r domain.CreateMarketReque
 		var existing string
 		err := c.QueryRowContext(ctx, "SELECT market_id FROM riot_markets WHERE game_id=?", riot.GameID).Scan(&existing)
 		if err == nil {
-			return ErrConflict
+			return domain.ErrConflict
 		}
 		if !errors.Is(err, sql.ErrNoRows) {
 			return err
@@ -158,7 +122,7 @@ func (s *Store) CreateRiotMarket(ctx context.Context, r domain.CreateMarketReque
 INSERT INTO riot_markets(market_id,game_id,match_id,platform_id,regional_route,subject_puuid,state,game_started_at,next_poll_at,created_at,updated_at)
 VALUES(?,?,?,?,?,?,?,?,?,?,?)`,
 			r.Market.ID, riot.GameID, riot.MatchID, riot.PlatformID, riot.RegionalRoute, riot.SubjectPUUID,
-			RiotWatching, nullTime(riot.GameStartedAt), nullTime(riot.NextPollAt), now(r.Now), now(r.Now)); err != nil {
+			domain.RiotWatching, nullTime(riot.GameStartedAt), nullTime(riot.NextPollAt), now(r.Now), now(r.Now)); err != nil {
 			return err
 		}
 		for _, subject := range subjects {
@@ -173,7 +137,7 @@ VALUES(?,?,?,?,?,?,?,?,?,?,?)`,
 
 // DueRiotMarkets returns tracked markets in one polling state whose next poll
 // is due.
-func (s *Store) DueRiotMarkets(ctx context.Context, state string, at time.Time, limit int) ([]RiotMarket, error) {
+func (s *Store) DueRiotMarkets(ctx context.Context, state string, at time.Time, limit int) ([]domain.RiotMarket, error) {
 	if limit <= 0 {
 		limit = 25
 	}
@@ -185,9 +149,9 @@ ORDER BY next_poll_at IS NOT NULL, next_poll_at, market_id LIMIT ?`, state, now(
 		return nil, err
 	}
 	defer rows.Close()
-	out := []RiotMarket{}
+	out := []domain.RiotMarket{}
 	for rows.Next() {
-		var m RiotMarket
+		var m domain.RiotMarket
 		var started, ended, next, created string
 		if err = rows.Scan(&m.MarketID, &m.GameID, &m.MatchID, &m.PlatformID, &m.RegionalRoute, &m.SubjectPUUID, &m.State, &m.TrackingMisses, &m.LastError, &started, &ended, &next, &created); err != nil {
 			return nil, err
@@ -199,28 +163,28 @@ ORDER BY next_poll_at IS NOT NULL, next_poll_at, market_id LIMIT ?`, state, now(
 	return out, rows.Err()
 }
 
-func (s *Store) GetRiotMarket(ctx context.Context, marketID string) (m RiotMarket, err error) {
+func (s *Store) GetRiotMarket(ctx context.Context, marketID string) (m domain.RiotMarket, err error) {
 	var started, ended, next, created string
 	err = s.db.QueryRowContext(ctx, `
 SELECT market_id,game_id,match_id,platform_id,regional_route,subject_puuid,state,tracking_misses,last_error,coalesce(game_started_at,''),coalesce(game_ended_at,''),coalesce(next_poll_at,''),created_at
 FROM riot_markets WHERE market_id=?`, marketID).Scan(&m.MarketID, &m.GameID, &m.MatchID, &m.PlatformID, &m.RegionalRoute, &m.SubjectPUUID, &m.State, &m.TrackingMisses, &m.LastError, &started, &ended, &next, &created)
 	if errors.Is(err, sql.ErrNoRows) {
-		return m, ErrNotFound
+		return m, domain.ErrNotFound
 	}
 	m.GameStartedAt, m.GameEndedAt = parseTime(started), parseTime(ended)
 	m.NextPollAt, m.CreatedAt = parseTime(next), parseTime(created)
 	return m, err
 }
 
-func (s *Store) RiotMarketSubjects(ctx context.Context, marketID string) ([]RiotSubject, error) {
+func (s *Store) RiotMarketSubjects(ctx context.Context, marketID string) ([]domain.RiotSubject, error) {
 	rows, err := s.db.QueryContext(ctx, "SELECT puuid,discord_user_id,display_name,platform_id,team_id FROM riot_market_subjects WHERE market_id=? ORDER BY display_name,puuid", marketID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	out := []RiotSubject{}
+	out := []domain.RiotSubject{}
 	for rows.Next() {
-		var x RiotSubject
+		var x domain.RiotSubject
 		if err = rows.Scan(&x.PUUID, &x.DiscordUserID, &x.DisplayName, &x.PlatformID, &x.TeamID); err != nil {
 			return nil, err
 		}
@@ -246,12 +210,12 @@ func (s *Store) RecordTrackingPoll(ctx context.Context, marketID string, misses 
 // AdvanceRiotMarket moves the polling state machine forward.
 func (s *Store) AdvanceRiotMarket(ctx context.Context, marketID, state string, at time.Time, next time.Time) error {
 	switch state {
-	case RiotWatching, RiotAwaiting, RiotSettled, RiotAbandoned:
+	case domain.RiotWatching, domain.RiotAwaiting, domain.RiotSettled, domain.RiotAbandoned:
 	default:
 		return errors.New("unknown Riot market state")
 	}
 	ended := any(nil)
-	if state == RiotAwaiting {
+	if state == domain.RiotAwaiting {
 		ended = now(at)
 	}
 	_, err := s.db.ExecContext(ctx, "UPDATE riot_markets SET state=?,next_poll_at=?,game_ended_at=coalesce(game_ended_at,?),updated_at=? WHERE market_id=?", state, nullTime(next), ended, now(at), marketID)

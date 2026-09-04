@@ -6,45 +6,15 @@ import (
 	"errors"
 	"strings"
 	"time"
+
+	"github.com/smithsps/ddbm-unified/internal/domain"
 )
-
-// RoleMenu is a self-service role picker: one posted Discord message with a
-// launcher button, plus the roles a member may toggle. The projection fields
-// mirror MarketProjection because the publish problem is the same one.
-type RoleMenu struct {
-	ID          string
-	GuildID     string
-	ChannelID   string
-	Title       string
-	Description string
-	Nonce       string
-	// Published records that an admin has asked for this menu to go out. The
-	// reconciliation pass only repairs published menus.
-	Published       bool
-	MessageID       string
-	Revision        int
-	AppliedRevision int
-	Status          string
-	LastError       string
-	Attempt         int
-	NextRetryAt     time.Time
-	Options         []RoleMenuOption
-}
-
-type RoleMenuOption struct {
-	ID       int64
-	MenuID   string
-	RoleID   string
-	Label    string
-	Emoji    string
-	Position int
-}
 
 const roleMenuColumns = `id,guild_id,channel_id,title,description,nonce,published,coalesce(message_id,''),
 revision,applied_revision,status,last_error,attempt,coalesce(next_retry_at,'')`
 
-func scanRoleMenu(scan func(...any) error) (RoleMenu, error) {
-	var m RoleMenu
+func scanRoleMenu(scan func(...any) error) (domain.RoleMenu, error) {
+	var m domain.RoleMenu
 	var retry string
 	var published int
 	err := scan(&m.ID, &m.GuildID, &m.ChannelID, &m.Title, &m.Description, &m.Nonce, &published, &m.MessageID,
@@ -58,7 +28,7 @@ func scanRoleMenu(scan func(...any) error) (RoleMenu, error) {
 
 // CreateRoleMenu stores a menu with no options yet. The caller supplies the ID
 // and nonce so both are stable for the life of the menu's Discord message.
-func (s *Store) CreateRoleMenu(ctx context.Context, m RoleMenu, at time.Time) error {
+func (s *Store) CreateRoleMenu(ctx context.Context, m domain.RoleMenu, at time.Time) error {
 	if m.ID == "" || m.GuildID == "" || m.ChannelID == "" || m.Nonce == "" {
 		return errors.New("a role menu needs an id, guild, channel, and nonce")
 	}
@@ -106,7 +76,7 @@ func (s *Store) DeleteRoleMenu(ctx context.Context, guildID, id string) error {
 
 // AddRoleMenuOption appends a role to a menu. An empty Position takes the next
 // free slot so the admin UI does not have to compute one.
-func (s *Store) AddRoleMenuOption(ctx context.Context, guildID string, o RoleMenuOption, at time.Time) error {
+func (s *Store) AddRoleMenuOption(ctx context.Context, guildID string, o domain.RoleMenuOption, at time.Time) error {
 	if o.MenuID == "" || o.RoleID == "" || strings.TrimSpace(o.Label) == "" {
 		return errors.New("a role option needs a menu, role, and label")
 	}
@@ -117,7 +87,7 @@ func (s *Store) AddRoleMenuOption(ctx context.Context, guildID string, o RoleMen
 			return err
 		}
 		if owned == 0 {
-			return ErrNotFound
+			return domain.ErrNotFound
 		}
 		position := o.Position
 		if position == 0 {
@@ -132,7 +102,7 @@ INSERT INTO role_menu_options(menu_id,role_id,label,emoji,position,created_at) V
 			o.MenuID, o.RoleID, strings.TrimSpace(o.Label), strings.TrimSpace(o.Emoji), position, stamp)
 		if err != nil {
 			if isUnique(err) {
-				return ErrConflict
+				return domain.ErrConflict
 			}
 			return err
 		}
@@ -159,20 +129,20 @@ DELETE FROM role_menu_options WHERE id=? AND menu_id IN (SELECT id FROM role_men
 }
 
 // GetRoleMenu loads one menu with its options in display order.
-func (s *Store) GetRoleMenu(ctx context.Context, id string) (RoleMenu, error) {
+func (s *Store) GetRoleMenu(ctx context.Context, id string) (domain.RoleMenu, error) {
 	row := s.db.QueryRowContext(ctx, "SELECT "+roleMenuColumns+" FROM role_menus WHERE id=?", id)
 	m, err := scanRoleMenu(row.Scan)
 	if errors.Is(err, sql.ErrNoRows) {
-		return RoleMenu{}, ErrNotFound
+		return domain.RoleMenu{}, domain.ErrNotFound
 	}
 	if err != nil {
-		return RoleMenu{}, err
+		return domain.RoleMenu{}, err
 	}
 	m.Options, err = s.roleMenuOptions(ctx, id)
 	return m, err
 }
 
-func (s *Store) ListRoleMenus(ctx context.Context, guildID string) ([]RoleMenu, error) {
+func (s *Store) ListRoleMenus(ctx context.Context, guildID string) ([]domain.RoleMenu, error) {
 	rows, err := s.db.QueryContext(ctx, "SELECT "+roleMenuColumns+" FROM role_menus WHERE guild_id=? ORDER BY created_at DESC", guildID)
 	if err != nil {
 		return nil, err
@@ -192,7 +162,7 @@ func (s *Store) ListRoleMenus(ctx context.Context, guildID string) ([]RoleMenu, 
 // PendingRoleMenus returns published menus whose Discord message is missing or
 // behind, skipping any still inside their retry backoff. An unpublished menu
 // is never returned: posting it for the first time is an explicit admin action.
-func (s *Store) PendingRoleMenus(ctx context.Context, guildID string, at time.Time, limit int) ([]RoleMenu, error) {
+func (s *Store) PendingRoleMenus(ctx context.Context, guildID string, at time.Time, limit int) ([]domain.RoleMenu, error) {
 	if limit <= 0 {
 		limit = 25
 	}
@@ -217,7 +187,7 @@ ORDER BY updated_at LIMIT ?`, guildID, now(at), limit)
 
 // UpdateRoleMenuProjection records the outcome of a publish attempt. It never
 // touches presentation columns, so it cannot clobber a concurrent edit.
-func (s *Store) UpdateRoleMenuProjection(ctx context.Context, m RoleMenu, at time.Time) error {
+func (s *Store) UpdateRoleMenuProjection(ctx context.Context, m domain.RoleMenu, at time.Time) error {
 	var retry any
 	if !m.NextRetryAt.IsZero() {
 		retry = now(m.NextRetryAt)
@@ -240,16 +210,16 @@ WHERE id=?`, now(at), id)
 	return err
 }
 
-func (s *Store) roleMenuOptions(ctx context.Context, menuID string) ([]RoleMenuOption, error) {
+func (s *Store) roleMenuOptions(ctx context.Context, menuID string) ([]domain.RoleMenuOption, error) {
 	rows, err := s.db.QueryContext(ctx,
 		"SELECT id,menu_id,role_id,label,emoji,position FROM role_menu_options WHERE menu_id=? ORDER BY position,id", menuID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	out := []RoleMenuOption{}
+	out := []domain.RoleMenuOption{}
 	for rows.Next() {
-		var o RoleMenuOption
+		var o domain.RoleMenuOption
 		if err := rows.Scan(&o.ID, &o.MenuID, &o.RoleID, &o.Label, &o.Emoji, &o.Position); err != nil {
 			return nil, err
 		}
@@ -258,9 +228,9 @@ func (s *Store) roleMenuOptions(ctx context.Context, menuID string) ([]RoleMenuO
 	return out, rows.Err()
 }
 
-func collectRoleMenus(rows *sql.Rows) ([]RoleMenu, error) {
+func collectRoleMenus(rows *sql.Rows) ([]domain.RoleMenu, error) {
 	defer rows.Close()
-	out := []RoleMenu{}
+	out := []domain.RoleMenu{}
 	for rows.Next() {
 		m, err := scanRoleMenu(rows.Scan)
 		if err != nil {
@@ -277,7 +247,7 @@ func requireRow(res sql.Result) error {
 		return err
 	}
 	if n == 0 {
-		return ErrNotFound
+		return domain.ErrNotFound
 	}
 	return nil
 }

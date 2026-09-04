@@ -5,11 +5,13 @@ import (
 	"errors"
 	"testing"
 	"time"
+
+	"github.com/smithsps/ddbm-unified/internal/domain"
 )
 
-func newMenu(t *testing.T, s *Store, id string) RoleMenu {
+func newMenu(t *testing.T, s *Store, id string) domain.RoleMenu {
 	t.Helper()
-	menu := RoleMenu{ID: id, GuildID: guild, ChannelID: "channel-1", Title: "Chat roles", Nonce: "nonce-" + id}
+	menu := domain.RoleMenu{ID: id, GuildID: guild, ChannelID: "channel-1", Title: "Chat roles", Nonce: "nonce-" + id}
 	if err := s.CreateRoleMenu(context.Background(), menu, at(9)); err != nil {
 		t.Fatalf("create menu: %v", err)
 	}
@@ -30,7 +32,7 @@ func TestEveryMenuChangeBumpsTheRevision(t *testing.T) {
 		return menu.Revision
 	}
 	first := revision()
-	if err := s.AddRoleMenuOption(ctx, guild, RoleMenuOption{MenuID: "m1", RoleID: "r1", Label: "One"}, at(10)); err != nil {
+	if err := s.AddRoleMenuOption(ctx, guild, domain.RoleMenuOption{MenuID: "m1", RoleID: "r1", Label: "One"}, at(10)); err != nil {
 		t.Fatalf("add option: %v", err)
 	}
 	if second := revision(); second <= first {
@@ -54,7 +56,7 @@ func TestOptionsComeBackInDisplayOrder(t *testing.T) {
 	ctx := context.Background()
 	newMenu(t, s, "m1")
 	for _, label := range []string{"First", "Second", "Third"} {
-		if err := s.AddRoleMenuOption(ctx, guild, RoleMenuOption{MenuID: "m1", RoleID: "role-" + label, Label: label}, at(10)); err != nil {
+		if err := s.AddRoleMenuOption(ctx, guild, domain.RoleMenuOption{MenuID: "m1", RoleID: "role-" + label, Label: label}, at(10)); err != nil {
 			t.Fatalf("add %s: %v", label, err)
 		}
 	}
@@ -73,11 +75,11 @@ func TestTheSameRoleCannotBeAddedTwice(t *testing.T) {
 	s := newStore(t)
 	ctx := context.Background()
 	newMenu(t, s, "m1")
-	option := RoleMenuOption{MenuID: "m1", RoleID: "r1", Label: "One"}
+	option := domain.RoleMenuOption{MenuID: "m1", RoleID: "r1", Label: "One"}
 	if err := s.AddRoleMenuOption(ctx, guild, option, at(10)); err != nil {
 		t.Fatalf("add option: %v", err)
 	}
-	if err := s.AddRoleMenuOption(ctx, guild, option, at(10)); !errors.Is(err, ErrConflict) {
+	if err := s.AddRoleMenuOption(ctx, guild, option, at(10)); !errors.Is(err, domain.ErrConflict) {
 		t.Fatalf("second add returned %v, want a conflict", err)
 	}
 }
@@ -88,14 +90,14 @@ func TestMenuWritesAreGuildScoped(t *testing.T) {
 	s := newStore(t)
 	ctx := context.Background()
 	newMenu(t, s, "m1")
-	if err := s.UpdateRoleMenu(ctx, "other-guild", "m1", "Hijacked", "", at(10)); !errors.Is(err, ErrNotFound) {
+	if err := s.UpdateRoleMenu(ctx, "other-guild", "m1", "Hijacked", "", at(10)); !errors.Is(err, domain.ErrNotFound) {
 		t.Fatalf("cross-guild rename returned %v", err)
 	}
-	if err := s.DeleteRoleMenu(ctx, "other-guild", "m1"); !errors.Is(err, ErrNotFound) {
+	if err := s.DeleteRoleMenu(ctx, "other-guild", "m1"); !errors.Is(err, domain.ErrNotFound) {
 		t.Fatalf("cross-guild delete returned %v", err)
 	}
-	err := s.AddRoleMenuOption(ctx, "other-guild", RoleMenuOption{MenuID: "m1", RoleID: "r1", Label: "One"}, at(10))
-	if !errors.Is(err, ErrNotFound) {
+	err := s.AddRoleMenuOption(ctx, "other-guild", domain.RoleMenuOption{MenuID: "m1", RoleID: "r1", Label: "One"}, at(10))
+	if !errors.Is(err, domain.ErrNotFound) {
 		t.Fatalf("cross-guild option add returned %v", err)
 	}
 }
@@ -204,7 +206,7 @@ func TestAlertsMoveFromActiveToExpired(t *testing.T) {
 func TestDeactivatingARecordKeepsTheRoleTrail(t *testing.T) {
 	s := newStore(t)
 	ctx := context.Background()
-	holder := RecordHolder{GuildID: guild, Record: "oracle", UserID: "alice", Metric: 9000}
+	holder := domain.RecordHolder{GuildID: guild, Record: "oracle", UserID: "alice", Metric: 9000}
 	if err := s.UpsertRecordHolder(ctx, holder, at(9)); err != nil {
 		t.Fatalf("upsert: %v", err)
 	}
@@ -229,13 +231,13 @@ func TestDeactivatingARecordKeepsTheRoleTrail(t *testing.T) {
 func TestUpsertingARecordDoesNotDisturbTheRoleTrail(t *testing.T) {
 	s := newStore(t)
 	ctx := context.Background()
-	if err := s.UpsertRecordHolder(ctx, RecordHolder{GuildID: guild, Record: "oracle", UserID: "alice"}, at(9)); err != nil {
+	if err := s.UpsertRecordHolder(ctx, domain.RecordHolder{GuildID: guild, Record: "oracle", UserID: "alice"}, at(9)); err != nil {
 		t.Fatalf("upsert: %v", err)
 	}
 	if err := s.MarkRecordRole(ctx, guild, "oracle", "alice", at(9)); err != nil {
 		t.Fatalf("mark role: %v", err)
 	}
-	if err := s.UpsertRecordHolder(ctx, RecordHolder{GuildID: guild, Record: "oracle", UserID: "bob", Metric: 42}, at(10)); err != nil {
+	if err := s.UpsertRecordHolder(ctx, domain.RecordHolder{GuildID: guild, Record: "oracle", UserID: "bob", Metric: 42}, at(10)); err != nil {
 		t.Fatalf("re-upsert: %v", err)
 	}
 	holders, _ := s.ListRecordHolders(ctx, guild)

@@ -9,7 +9,6 @@ import (
 	"github.com/smithsps/ddbm-unified/internal/discord"
 	"github.com/smithsps/ddbm-unified/internal/domain"
 	"github.com/smithsps/ddbm-unified/internal/ports"
-	"github.com/smithsps/ddbm-unified/internal/store/sqlite"
 )
 
 // projectionBackoff is deliberately coarse. A board that cannot be published
@@ -29,7 +28,7 @@ func (s *Service) registerBoard(ctx context.Context, marketID string, at time.Ti
 	if err != nil {
 		return err
 	}
-	return s.Store.ClaimMarketProjection(ctx, sqlite.MarketProjection{
+	return s.Store.ClaimMarketProjection(ctx, domain.MarketProjection{
 		MarketID: marketID, ChannelID: s.MarketChannelID, Nonce: nonce, DesiredRevision: 1,
 	}, at)
 }
@@ -95,7 +94,7 @@ func (s *Service) ProjectMarket(ctx context.Context, marketID string) error {
 	return s.Store.UpdateMarketProjection(ctx, updated, now)
 }
 
-func (s *Service) failProjection(ctx context.Context, p sqlite.MarketProjection, cause error, at time.Time) error {
+func (s *Service) failProjection(ctx context.Context, p domain.MarketProjection, cause error, at time.Time) error {
 	p.Attempt++
 	p.Status = "error"
 	p.LastError = cause.Error()
