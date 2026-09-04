@@ -152,9 +152,13 @@ type Choice struct {
 type ResponseKind string
 
 const (
-	ResponseDefer   ResponseKind = "defer"
-	ResponseMessage ResponseKind = "message"
-	ResponseModal   ResponseKind = "modal"
+	ResponseDefer ResponseKind = "defer"
+	// ResponseDeferUpdate acknowledges a component interaction without creating
+	// a new message: the eventual edit lands on the message the component is
+	// attached to, in place, instead of spawning a follow-up.
+	ResponseDeferUpdate ResponseKind = "defer_update"
+	ResponseMessage     ResponseKind = "message"
+	ResponseModal       ResponseKind = "modal"
 )
 
 type Response struct {
@@ -186,10 +190,6 @@ type Message struct {
 	// Nonce is passed to Discord with enforce_nonce enabled. A board uses its
 	// persisted market nonce so a retried create cannot produce a second board.
 	Nonce string
-	// Marker is application metadata used to prove message ownership on an
-	// adoption/reconciliation pass. The REST adapter validates it against the
-	// visible embed footer before creating or editing a marked message.
-	Marker string
 }
 
 type Embed struct {

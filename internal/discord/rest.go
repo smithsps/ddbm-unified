@@ -43,9 +43,6 @@ func (r *REST) Acknowledge(ctx context.Context, interaction ports.Interaction, r
 }
 
 func (r *REST) EditOriginalResponse(ctx context.Context, interaction ports.Interaction, message ports.Message) error {
-	if err := validateMessage(message); err != nil {
-		return err
-	}
 	_, err := bounded(ctx, r.timeout(), func() (*discordgo.Message, error) {
 		return r.Session.InteractionResponseEdit(discordInteraction(interaction), discordWebhookEdit(message))
 	})
@@ -53,9 +50,6 @@ func (r *REST) EditOriginalResponse(ctx context.Context, interaction ports.Inter
 }
 
 func (r *REST) CreateMessage(ctx context.Context, channelID string, message ports.Message) (ports.MessageRef, error) {
-	if err := validateMessage(message); err != nil {
-		return ports.MessageRef{}, err
-	}
 	created, err := bounded(ctx, r.timeout(), func() (*discordgo.Message, error) {
 		return r.createMessage(channelID, message)
 	})
@@ -66,9 +60,6 @@ func (r *REST) CreateMessage(ctx context.Context, channelID string, message port
 }
 
 func (r *REST) EditMessage(ctx context.Context, ref ports.MessageRef, message ports.Message) error {
-	if err := validateMessage(message); err != nil {
-		return err
-	}
 	_, err := bounded(ctx, r.timeout(), func() (*discordgo.Message, error) {
 		return r.Session.ChannelMessageEditComplex(&discordgo.MessageEdit{
 			ID:         ref.MessageID,
@@ -228,21 +219,6 @@ func retryAfter(response *http.Response) time.Duration {
 	return time.Duration(seconds * float64(time.Second))
 }
 
-func validateMessage(message ports.Message) error {
-	if message.Marker == "" {
-		return nil
-	}
-	if message.Nonce == "" {
-		return fmt.Errorf("discord: marked message is missing a stable nonce")
-	}
-	for _, embed := range message.Embeds {
-		if embed.Footer == message.Marker {
-			return nil
-		}
-	}
-	return fmt.Errorf("discord: marker is not present in an embed footer")
-}
-
 func discordInteraction(interaction ports.Interaction) *discordgo.Interaction {
 	return &discordgo.Interaction{
 		ID: interaction.ID, AppID: interaction.ApplicationID, Token: interaction.Token,
@@ -267,6 +243,8 @@ func discordResponse(response ports.Response) *discordgo.InteractionResponse {
 			data.Components = modalComponents(response.Modal.Inputs)
 		}
 		return &discordgo.InteractionResponse{Type: discordgo.InteractionResponseModal, Data: data}
+	case ports.ResponseDeferUpdate:
+		return &discordgo.InteractionResponse{Type: discordgo.InteractionResponseDeferredMessageUpdate}
 	default:
 		if response.Ephemeral {
 			data.Flags = discordgo.MessageFlagsEphemeral
@@ -352,7 +330,11 @@ func discordEmbeds(embeds []ports.Embed) []*discordgo.MessageEmbed {
 		for _, field := range embed.Fields {
 			fields = append(fields, &discordgo.MessageEmbedField{Name: field.Name, Value: field.Value, Inline: field.Inline})
 		}
-		result = append(result, &discordgo.MessageEmbed{Title: embed.Title, Description: embed.Description, Color: embed.Color, Fields: fields, Footer: &discordgo.MessageEmbedFooter{Text: embed.Footer}})
+		discordEmbed := &discordgo.MessageEmbed{Title: embed.Title, Description: embed.Description, Color: embed.Color, Fields: fields}
+		if embed.Footer != "" {
+			discordEmbed.Footer = &discordgo.MessageEmbedFooter{Text: embed.Footer}
+		}
+		result = append(result, discordEmbed)
 	}
 	return result
 }
@@ -422,9 +404,6 @@ func portMessage(message *discordgo.Message) ports.Message {
 		portEmbed := ports.Embed{Title: embed.Title, Description: embed.Description, Color: embed.Color}
 		if embed.Footer != nil {
 			portEmbed.Footer = embed.Footer.Text
-			if _, ok := ParseMarketMarker(embed.Footer.Text); ok {
-				result.Marker = embed.Footer.Text
-			}
 		}
 		for _, field := range embed.Fields {
 			portEmbed.Fields = append(portEmbed.Fields, ports.EmbedField{Name: field.Name, Value: field.Value, Inline: field.Inline})

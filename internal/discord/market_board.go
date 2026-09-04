@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/base64"
-	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -13,8 +12,6 @@ import (
 )
 
 const marketPrefix = "ddbm.market"
-
-var ErrMarketBoardNotFound = errors.New("discord: message is not the requested market board")
 
 // MarketIdentity is stored with a market. Nonce is generated once when the
 // market is created, never while rendering. It prevents a stale button from a
@@ -34,9 +31,8 @@ func NewMarketNonce() (string, error) {
 	return base64.RawURLEncoding.EncodeToString(b), nil
 }
 
-// Marker is embedded in the board footer and prefixes each component custom
-// ID. The market ID is encoded so delimiters in an external ID cannot corrupt
-// parsing.
+// Marker prefixes each component custom ID. The market ID is encoded so
+// delimiters in an external ID cannot corrupt parsing.
 func (id MarketIdentity) Marker() string {
 	return strings.Join([]string{marketPrefix, encodePart(id.MarketID), id.Nonce}, "|")
 }
@@ -151,14 +147,12 @@ func RenderMarketBoard(board MarketBoard) ports.Message {
 			{Name: first, Value: fmt.Sprintf("%d coins", board.FirstStake), Inline: true},
 			{Name: second, Value: fmt.Sprintf("%d coins", board.SecondStake), Inline: true},
 		},
-		Footer: board.Identity.Marker(),
 	}
 	if board.BettorSummary != "" {
 		embed.Fields = append(embed.Fields, ports.EmbedField{Name: "Bets", Value: board.BettorSummary})
 	}
 	message := ports.Message{
 		Embeds: []ports.Embed{embed},
-		Marker: board.Identity.Marker(),
 		Nonce:  board.Identity.Nonce,
 	}
 	if board.State == MarketOpen {
@@ -214,48 +208,14 @@ func marketColor(state MarketState) int {
 	}
 }
 
-// MarketBoards centralizes create/edit/adopt behavior so callers preserve one
+// MarketBoards centralizes create/edit behavior so callers preserve one
 // message reference instead of accidentally posting duplicate market boards.
 type MarketBoards struct{ Discord ports.Discord }
 
 func (b MarketBoards) Create(ctx context.Context, channelID string, board MarketBoard) (ports.MessageRef, error) {
-	message := RenderMarketBoard(board)
-	if !hasMarketMarker(message, board.Identity) {
-		return ports.MessageRef{}, ErrMarketBoardNotFound
-	}
-	return b.Discord.CreateMessage(ctx, channelID, message)
+	return b.Discord.CreateMessage(ctx, channelID, RenderMarketBoard(board))
 }
 
 func (b MarketBoards) Edit(ctx context.Context, ref ports.MessageRef, board MarketBoard) error {
-	message := RenderMarketBoard(board)
-	if !hasMarketMarker(message, board.Identity) {
-		return ErrMarketBoardNotFound
-	}
-	return b.Discord.EditMessage(ctx, ref, message)
-}
-
-// Adopt proves that ref is a board for identity before application code stores
-// or reuses it. It protects against attaching a market to an arbitrary Discord
-// message after a configuration or migration mistake.
-func (b MarketBoards) Adopt(ctx context.Context, ref ports.MessageRef, identity MarketIdentity) (ports.MessageRef, error) {
-	message, err := b.Discord.GetMessage(ctx, ref)
-	if err != nil {
-		return ports.MessageRef{}, err
-	}
-	if hasMarketMarker(message, identity) {
-		return ref, nil
-	}
-	return ports.MessageRef{}, ErrMarketBoardNotFound
-}
-
-func hasMarketMarker(message ports.Message, identity MarketIdentity) bool {
-	if message.Marker != "" && message.Marker != identity.Marker() {
-		return false
-	}
-	for _, embed := range message.Embeds {
-		if embed.Footer == identity.Marker() {
-			return true
-		}
-	}
-	return false
+	return b.Discord.EditMessage(ctx, ref, RenderMarketBoard(board))
 }

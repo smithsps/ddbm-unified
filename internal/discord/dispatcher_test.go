@@ -29,6 +29,18 @@ func TestImmediateResponseUsesModalForPropAndSide(t *testing.T) {
 	}
 }
 
+func TestImmediateResponseUpdatesInPlaceForRoleToggle(t *testing.T) {
+	menu := RoleMenuIdentity{MenuID: "menu", Nonce: "nonce"}
+	toggle := immediateResponse(ports.Interaction{Kind: ports.InteractionComponent, CustomID: menu.CustomID("toggle", "role")})
+	if toggle.Kind != ports.ResponseDeferUpdate {
+		t.Fatalf("toggle response = %#v, want ResponseDeferUpdate", toggle)
+	}
+	open := immediateResponse(ports.Interaction{Kind: ports.InteractionComponent, CustomID: menu.CustomID("open", "")})
+	if open.Kind != ports.ResponseDefer || !open.Ephemeral {
+		t.Fatalf("open response = %#v, want a fresh ephemeral defer", open)
+	}
+}
+
 func TestParseInteractionFlattensNestedCommandOptions(t *testing.T) {
 	event := &discordgo.InteractionCreate{Interaction: &discordgo.Interaction{
 		ID: "interaction", AppID: "application", GuildID: "guild", ChannelID: "channel", Token: "token",

@@ -121,14 +121,12 @@ func RenderRoleMenuBoard(board RoleMenuBoard) ports.Message {
 		Title:       board.Title,
 		Description: description,
 		Color:       0x5865F2,
-		Footer:      board.Identity.Marker(),
 	}
 	if len(board.Options) > 0 {
 		embed.Fields = []ports.EmbedField{{Name: "Available roles", Value: roleList(board.Options)}}
 	}
 	message := ports.Message{
 		Embeds: []ports.Embed{embed},
-		Marker: board.Identity.Marker(),
 		Nonce:  board.Identity.Nonce,
 	}
 	if customID := board.Identity.CustomID("open", ""); customID != "" {
@@ -170,16 +168,4 @@ func roleList(options []RoleMenuEntry) string {
 		}
 	}
 	return strings.Join(lines, "\n")
-}
-
-func HasRoleMenuMarker(message ports.Message, identity RoleMenuIdentity) bool {
-	if message.Marker != "" && message.Marker != identity.Marker() {
-		return false
-	}
-	for _, embed := range message.Embeds {
-		if embed.Footer == identity.Marker() {
-			return true
-		}
-	}
-	return false
 }

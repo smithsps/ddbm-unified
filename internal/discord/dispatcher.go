@@ -55,6 +55,11 @@ func immediateResponse(interaction ports.Interaction) ports.Response {
 		if action, ok := ParseMarketCustomID(interaction.CustomID); ok && action.Action == "side" {
 			return amountModal(action)
 		}
+		// A role toggle lives on the private panel the "open" click created, so
+		// the ack must update that same message rather than spawn another one.
+		if action, ok := ParseRoleMenuCustomID(interaction.CustomID); ok && action.Action == "toggle" {
+			return ports.Response{Kind: ports.ResponseDeferUpdate}
+		}
 	}
 	return ports.Response{Kind: ports.ResponseDefer, Ephemeral: true}
 }
