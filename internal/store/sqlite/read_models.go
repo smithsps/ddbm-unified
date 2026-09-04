@@ -37,22 +37,6 @@ func nullTime(t time.Time) any {
 	return now(t)
 }
 
-type OperationReceipt struct {
-	RequestKey, Operation, ResourceID, Payload string
-	CreatedAt                                  time.Time
-}
-
-func (s *Store) GetOperationReceipt(ctx context.Context, key string) (OperationReceipt, error) {
-	var x OperationReceipt
-	var stamp string
-	err := s.db.QueryRowContext(ctx, "SELECT request_key,operation,resource_id,payload,created_at FROM operation_receipts WHERE request_key=?", key).Scan(&x.RequestKey, &x.Operation, &x.ResourceID, &x.Payload, &stamp)
-	if errors.Is(err, sql.ErrNoRows) {
-		return x, ErrNotFound
-	}
-	x.CreatedAt = parseTime(stamp)
-	return x, err
-}
-
 type MarketProjection struct {
 	MarketID, ChannelID, MessageID, Nonce, Status, LastError string
 	DesiredRevision, AppliedRevision, Attempt                int

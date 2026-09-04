@@ -53,40 +53,6 @@ func (s *Store) GetMarket(ctx context.Context, guildID, id string) (m domain.Mar
 	m.ConfirmedAt = parseTime(confirmed)
 	return m, nil
 }
-func (s *Store) ListMarkets(ctx context.Context, guildID string, states ...domain.MarketState) ([]domain.Market, error) {
-	q := "SELECT id FROM markets WHERE guild_id=?"
-	args := []any{guildID}
-	if len(states) > 0 {
-		q += " AND state IN ("
-		for i, x := range states {
-			if i > 0 {
-				q += ","
-			}
-			q += "?"
-			args = append(args, x)
-		}
-		q += ")"
-	}
-	q += " ORDER BY created_at DESC"
-	rows, err := s.db.QueryContext(ctx, q, args...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := []domain.Market{}
-	for rows.Next() {
-		var id string
-		if err = rows.Scan(&id); err != nil {
-			return nil, err
-		}
-		m, e := s.GetMarket(ctx, guildID, id)
-		if e != nil {
-			return nil, e
-		}
-		out = append(out, m)
-	}
-	return out, rows.Err()
-}
 func (s *Store) BetExists(ctx context.Context, marketID, userID string) (bool, error) {
 	var n int
 	err := s.db.QueryRowContext(ctx, "SELECT count(*) FROM bets WHERE market_id=? AND user_id=?", marketID, userID).Scan(&n)

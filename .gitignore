@@ -11,17 +11,13 @@
 # Environment secrets
 .env
 .env.local
-.env.prod
+
+# Parked legacy files and local runtime data
+/legacy/
+/var/
 
 .claude
-
-# Discord chat history exports (scripts/export_discord_history.py)
-discord_history*.jsonl
 
 # Nix
 result
 result-*
-
-# Python bytecode (scripts/)
-__pycache__/
-*.pyc

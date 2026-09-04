@@ -10,10 +10,8 @@ import (
 	"embed"
 	"errors"
 	"fmt"
-	"io"
-	"os"
-	"path/filepath"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -41,7 +39,7 @@ func Open(ctx context.Context, dsn string) (*Store, error) {
 		return nil, errors.New("sqlite store: empty data source")
 	}
 	sep := "?"
-	if containsQuestion(dsn) {
+	if strings.Contains(dsn, "?") {
 		sep = "&"
 	}
 	db, err := sql.Open("sqlite", dsn+sep+"_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)")
@@ -56,14 +54,6 @@ func Open(ctx context.Context, dsn string) (*Store, error) {
 		return nil, err
 	}
 	return s, nil
-}
-func containsQuestion(s string) bool {
-	for _, r := range s {
-		if r == '?' {
-			return true
-		}
-	}
-	return false
 }
 
 // SetResetHour configures the UTC hour the economy day turns over. It must be
@@ -130,15 +120,7 @@ func (s *Store) Migrate(ctx context.Context) error {
 	return nil
 }
 func isNoTable(err error) bool {
-	return err != nil && (contains(err.Error(), "no such table") || contains(err.Error(), "no such schema"))
-}
-func contains(s, sub string) bool {
-	for i := 0; i+len(sub) <= len(s); i++ {
-		if s[i:i+len(sub)] == sub {
-			return true
-		}
-	}
-	return false
+	return err != nil && (strings.Contains(err.Error(), "no such table") || strings.Contains(err.Error(), "no such schema"))
 }
 
 // WithImmediateTx is exposed for rare cross-repository operations. Callback
@@ -162,42 +144,6 @@ func (s *Store) WithImmediateTx(ctx context.Context, fn func(*sql.Conn) error) (
 		}
 	}()
 	err = fn(c)
-	return err
-}
-
-// Backup produces a consistent SQLite database image. It uses VACUUM INTO so
-// WAL state is included; callers control the final writer/destination.
-func (s *Store) Backup(ctx context.Context, dst io.Writer) error {
-	file, err := os.CreateTemp("", "ddbm-backup-*.sqlite")
-	if err != nil {
-		return err
-	}
-	path := file.Name()
-	if err = file.Close(); err != nil {
-		return err
-	}
-	defer os.Remove(path)
-	escaped := "'"
-	for _, r := range filepath.Clean(path) {
-		if r == '\'' {
-			escaped += "''"
-		} else {
-			escaped += string(r)
-		}
-	}
-	escaped += "'"
-	s.writeMu.Lock()
-	_, err = s.db.ExecContext(ctx, "VACUUM INTO "+escaped)
-	s.writeMu.Unlock()
-	if err != nil {
-		return err
-	}
-	f, err := os.Open(path)
-	if err != nil {
-		return err
-	}
-	defer f.Close()
-	_, err = io.Copy(dst, f)
 	return err
 }
 

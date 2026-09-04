@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/smithsps/ddbm-unified/internal/domain"
@@ -92,7 +93,7 @@ func (s *Store) ClaimGrant(ctx context.Context, r domain.GrantRequest) (domain.L
 		return e, true, nil
 	}
 	// A duplicate window but distinct request means it was previously claimed.
-	if contains(err.Error(), "UNIQUE constraint failed: coin_ledger.guild_id, coin_ledger.reason, coin_ledger.ref") {
+	if strings.Contains(err.Error(), "UNIQUE constraint failed: coin_ledger.guild_id, coin_ledger.reason, coin_ledger.ref") {
 		return domain.LedgerEntry{}, false, nil
 	}
 	return domain.LedgerEntry{}, false, err
@@ -143,29 +144,4 @@ func (s *Store) VanityTotals(ctx context.Context, guildID, userID string, kind d
 type VanityLeader struct {
 	UserID string
 	Claims int
-}
-
-func (s *Store) VanityLeaderboard(ctx context.Context, guildID string, kind domain.VanityType, at time.Time, weekly bool, limit int) ([]VanityLeader, error) {
-	window := now(domain.WindowStart(at, s.resetHour, weekly))
-	field := "daily_window"
-	if weekly {
-		field = "weekly_window"
-	}
-	if limit <= 0 {
-		limit = 10
-	}
-	rows, err := s.db.QueryContext(ctx, "SELECT giver_id,count(*) FROM vanity_claims WHERE guild_id=? AND kind=? AND "+field+"=? GROUP BY giver_id ORDER BY count(*) DESC,giver_id LIMIT ?", guildID, kind, window, limit)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := []VanityLeader{}
-	for rows.Next() {
-		var x VanityLeader
-		if err = rows.Scan(&x.UserID, &x.Claims); err != nil {
-			return nil, err
-		}
-		out = append(out, x)
-	}
-	return out, rows.Err()
 }

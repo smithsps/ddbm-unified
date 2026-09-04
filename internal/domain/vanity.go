@@ -51,7 +51,7 @@ func (v VanityType) Limit() (VanityLimit, error) {
 
 // DefaultResetHour is the UTC hour the economy day turns over when nothing
 // configures it. The legacy Elixir app used 11:00 UTC; this rewrite defaults
-// to 09:00 and lets GO_DAILY_RESET_HOUR override it.
+// to 09:00 and lets DAILY_RESET_HOUR override it.
 const DefaultResetHour = 9
 
 // WindowStart returns the start of the daily or weekly window containing t.

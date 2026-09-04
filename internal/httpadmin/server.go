@@ -15,7 +15,6 @@ import (
 	"github.com/smithsps/ddbm-unified/internal/config"
 	"github.com/smithsps/ddbm-unified/internal/ports"
 	"github.com/smithsps/ddbm-unified/internal/riot"
-	adminweb "github.com/smithsps/ddbm-unified/web/admin"
 )
 
 // Dependencies are adapters supplied by the composition root. Every field is
@@ -58,23 +57,23 @@ func New(cfg config.Config, deps Dependencies) (*Server, error) {
 	if deps.OAuth == nil || deps.Membership == nil || deps.Economy == nil || deps.Markets == nil || deps.Schema == nil {
 		return nil, errors.New("httpadmin: OAuth, Membership, Economy, Markets, and Schema dependencies are required")
 	}
-	login, err := adminweb.Login()
+	login, err := loginTemplate()
 	if err != nil {
 		return nil, fmt.Errorf("parse login template: %w", err)
 	}
-	dashboard, err := adminweb.Dashboard()
+	dashboard, err := dashboardTemplate()
 	if err != nil {
 		return nil, fmt.Errorf("parse dashboard template: %w", err)
 	}
-	list, err := adminweb.Markets()
+	list, err := marketsTemplate()
 	if err != nil {
 		return nil, fmt.Errorf("parse markets template: %w", err)
 	}
-	riotPage, err := adminweb.Riot()
+	riotPage, err := riotTemplate()
 	if err != nil {
 		return nil, fmt.Errorf("parse riot template: %w", err)
 	}
-	rolesPage, err := adminweb.Roles()
+	rolesPage, err := rolesTemplate()
 	if err != nil {
 		return nil, fmt.Errorf("parse roles template: %w", err)
 	}

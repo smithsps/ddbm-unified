@@ -283,5 +283,5 @@ func requireRow(res sql.Result) error {
 }
 
 func isUnique(err error) bool {
-	return err != nil && contains(err.Error(), "UNIQUE constraint failed")
+	return err != nil && strings.Contains(err.Error(), "UNIQUE constraint failed")
 }

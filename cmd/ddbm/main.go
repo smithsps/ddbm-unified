@@ -132,7 +132,7 @@ func run(logger *slog.Logger) error {
 	case !cfg.GatewayEnabled:
 		// Without the gateway there are no interactions, so an automatically
 		// opened market would be a board nobody could bet on.
-		logger.Warn("League auto-betting idle: it needs GO_GATEWAY_ENABLED to serve bets")
+		logger.Warn("League auto-betting idle: it needs DISCORD_GATEWAY_ENABLED to serve bets")
 	default:
 		poller := app.NewRiotPoller(service, riotAPI, cfg.RiotQueues, cfg.RiotWatchLimit)
 		logger.Info("League auto-betting enabled", "queues", poller.Queues, "watch_limit", poller.WatchLimit, "interval", cfg.RiotPollInterval)

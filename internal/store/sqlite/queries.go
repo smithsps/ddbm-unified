@@ -83,8 +83,7 @@ func (s *Store) VanityReceived(ctx context.Context, guildID, userID string) (map
 	return out, rows.Err()
 }
 
-// VanityTopRecipients ranks members by tokens received, all time. The giver
-// leaderboard is VanityLeaderboard; this one is what members ask for.
+// VanityTopRecipients ranks members by tokens received, all time.
 func (s *Store) VanityTopRecipients(ctx context.Context, guildID string, kind domain.VanityType, limit int) ([]VanityLeader, error) {
 	if limit <= 0 {
 		limit = 10

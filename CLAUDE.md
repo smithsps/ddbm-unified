@@ -47,7 +47,7 @@ otherwise. Never put logic in the discordgo or HTTP adapters.
 
 - **Vanity tokens are minted on give** — the sender is never debited. Limits are
   hardcoded in `domain.VanityType.Limit`.
-- **The economy day resets at `GO_DAILY_RESET_HOUR` (09:00 UTC by default)**;
+- **The economy day resets at `DAILY_RESET_HOUR` (09:00 UTC by default)**;
   weekly windows start Monday at the same hour. Always use
   `domain.WindowStart`. Read the hour from the store (`Store.ResetHour`) so the
   service and the windows it writes cannot drift. The legacy Elixir app used
@@ -80,12 +80,12 @@ Toolchain from [mise](https://mise.jdx.dev) (`direnv allow`, or `mise install`).
 authorization checks guild membership through the bot REST API, and the process
 refuses to start without it.
 
-**The bot connects to the real guild whenever `GO_GATEWAY_ENABLED=true`.** Be
+**The bot connects to the real guild whenever `DISCORD_GATEWAY_ENABLED=true`.** Be
 deliberate about anything that posts to the guild. Never run two processes
 against one Discord application ID: command registration is a bulk overwrite, so
 whichever starts last wipes the other's slash commands.
 
-Full configuration reference: `docs/go-operations.md`.
+Full configuration reference: `docs/operations.md`.
 
 ## Commands
 

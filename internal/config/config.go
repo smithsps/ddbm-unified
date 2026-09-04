@@ -1,5 +1,5 @@
 // Package config loads the deliberately small configuration surface used by
-// the Go admin process. It does not know about database credentials or domain
+// the process. It does not know about database credentials or domain
 // behaviour; those are supplied by the process composition root.
 package config
 
@@ -67,23 +67,23 @@ type Config struct {
 
 // Load reads the Go service configuration from the environment.
 func Load() (Config, error) {
-	reconcile, err := durationOr("GO_RECONCILE_INTERVAL", 5*time.Minute)
+	reconcile, err := durationOr("RECONCILE_INTERVAL", 5*time.Minute)
 	if err != nil {
 		return Config{}, err
 	}
-	outbound, err := durationOr("GO_OUTBOUND_TIMEOUT", 10*time.Second)
+	outbound, err := durationOr("OUTBOUND_TIMEOUT", 10*time.Second)
 	if err != nil {
 		return Config{}, err
 	}
-	sessionTTL, err := durationOr("GO_SESSION_TTL", 8*time.Hour)
+	sessionTTL, err := durationOr("SESSION_TTL", 8*time.Hour)
 	if err != nil {
 		return Config{}, err
 	}
-	resetHour, err := intOr("GO_DAILY_RESET_HOUR", 9)
+	resetHour, err := intOr("DAILY_RESET_HOUR", 9)
 	if err != nil {
 		return Config{}, err
 	}
-	riotPoll, err := durationOr("GO_RIOT_POLL_INTERVAL", time.Minute)
+	riotPoll, err := durationOr("RIOT_POLL_INTERVAL", time.Minute)
 	if err != nil {
 		return Config{}, err
 	}
@@ -96,9 +96,9 @@ func Load() (Config, error) {
 		return Config{}, err
 	}
 	c := Config{
-		HTTPAddr:               valueOr("GO_HTTP_ADDR", ":8080"),
-		PublicBaseURL:          strings.TrimRight(os.Getenv("GO_PUBLIC_BASE_URL"), "/"),
-		DatabasePath:           strings.TrimSpace(os.Getenv("GO_DATABASE_PATH")),
+		HTTPAddr:               valueOr("HTTP_ADDR", ":8080"),
+		PublicBaseURL:          strings.TrimRight(os.Getenv("PUBLIC_BASE_URL"), "/"),
+		DatabasePath:           strings.TrimSpace(os.Getenv("DATABASE_PATH")),
 		DiscordBotToken:        os.Getenv("DISCORD_BOT_TOKEN"),
 		DiscordApplicationID:   strings.TrimSpace(os.Getenv("DISCORD_APP_ID")),
 		DiscordMarketChannelID: strings.TrimSpace(os.Getenv("DISCORD_MARKET_CHANNEL_ID")),
@@ -106,7 +106,7 @@ func Load() (Config, error) {
 		ReconcileInterval:      reconcile,
 		OutboundTimeout:        outbound,
 		SessionTTL:             sessionTTL,
-		GatewayEnabled:         boolOr("GO_GATEWAY_ENABLED", false),
+		GatewayEnabled:         boolOr("DISCORD_GATEWAY_ENABLED", false),
 		DiscordClientID:        strings.TrimSpace(os.Getenv("DISCORD_CLIENT_ID")),
 		DiscordClientSecret:    strings.TrimSpace(os.Getenv("DISCORD_CLIENT_SECRET")),
 		DiscordGuildID:         strings.TrimSpace(os.Getenv("DISCORD_GUILD_ID")),
@@ -114,16 +114,16 @@ func Load() (Config, error) {
 		RiotQueues:             queues,
 		RiotWatchLimit:         watchLimit,
 		RiotPollInterval:       riotPoll,
-		BettingAlertRoleID:     strings.TrimSpace(os.Getenv("GO_BETTING_ALERT_ROLE_ID")),
+		BettingAlertRoleID:     strings.TrimSpace(os.Getenv("BETTING_ALERT_ROLE_ID")),
 		RecordRoleIDs:          recordRoleIDs(),
-		SessionSecret:          os.Getenv("GO_SESSION_SECRET"),
-		AdminUserIDs:           parseIDs(os.Getenv("GO_ADMIN_USER_IDS")),
+		SessionSecret:          os.Getenv("SESSION_SECRET"),
+		AdminUserIDs:           parseIDs(os.Getenv("ADMIN_USER_IDS")),
 	}
 	publicURL, err := url.Parse(c.PublicBaseURL)
 	if err == nil {
 		c.CookieSecure = publicURL.Scheme == "https"
 	}
-	if raw, set := os.LookupEnv("GO_COOKIE_SECURE"); set {
+	if raw, set := os.LookupEnv("COOKIE_SECURE"); set {
 		c.CookieSecure = boolValue(raw)
 	}
 	return c, c.Validate()
@@ -132,29 +132,29 @@ func Load() (Config, error) {
 // Validate catches configuration mistakes before the HTTP listener opens.
 func (c Config) Validate() error {
 	if c.HTTPAddr == "" {
-		return errors.New("GO_HTTP_ADDR must not be empty")
+		return errors.New("HTTP_ADDR must not be empty")
 	}
 	if c.PublicBaseURL == "" {
-		return errors.New("GO_PUBLIC_BASE_URL is required")
+		return errors.New("PUBLIC_BASE_URL is required")
 	}
 	u, err := url.Parse(c.PublicBaseURL)
 	if err != nil || u.Scheme == "" || u.Host == "" {
-		return fmt.Errorf("GO_PUBLIC_BASE_URL must be an absolute URL")
+		return fmt.Errorf("PUBLIC_BASE_URL must be an absolute URL")
 	}
 	if u.Scheme != "https" && u.Scheme != "http" {
-		return errors.New("GO_PUBLIC_BASE_URL must use https (or loopback http for development)")
+		return errors.New("PUBLIC_BASE_URL must use https (or loopback http for development)")
 	}
 	if u.Scheme == "http" && !loopbackHost(u.Hostname()) {
-		return errors.New("GO_PUBLIC_BASE_URL may use http only with a loopback host")
+		return errors.New("PUBLIC_BASE_URL may use http only with a loopback host")
 	}
 	if u.Scheme == "https" && !c.CookieSecure {
-		return errors.New("GO_COOKIE_SECURE may be false only for loopback http development")
+		return errors.New("COOKIE_SECURE may be false only for loopback http development")
 	}
 	if u.Scheme == "http" && c.CookieSecure {
-		return errors.New("GO_COOKIE_SECURE must be false when GO_PUBLIC_BASE_URL uses http")
+		return errors.New("COOKIE_SECURE must be false when PUBLIC_BASE_URL uses http")
 	}
 	if c.DatabasePath == "" {
-		return errors.New("GO_DATABASE_PATH is required")
+		return errors.New("DATABASE_PATH is required")
 	}
 	if c.DiscordClientID == "" || c.DiscordClientSecret == "" {
 		return errors.New("DISCORD_CLIENT_ID and DISCORD_CLIENT_SECRET are required")
@@ -163,22 +163,22 @@ func (c Config) Validate() error {
 		return errors.New("DISCORD_GUILD_ID is required")
 	}
 	if c.DailyResetHour < 0 || c.DailyResetHour > 23 {
-		return errors.New("GO_DAILY_RESET_HOUR must be between 0 and 23")
+		return errors.New("DAILY_RESET_HOUR must be between 0 and 23")
 	}
 	if c.ReconcileInterval <= 0 || c.OutboundTimeout <= 0 || c.SessionTTL <= 0 {
-		return errors.New("GO_RECONCILE_INTERVAL, GO_OUTBOUND_TIMEOUT, and GO_SESSION_TTL must be positive durations")
+		return errors.New("RECONCILE_INTERVAL, OUTBOUND_TIMEOUT, and SESSION_TTL must be positive durations")
 	}
 	if len(c.SessionSecret) < 32 {
-		return errors.New("GO_SESSION_SECRET must contain at least 32 bytes")
+		return errors.New("SESSION_SECRET must contain at least 32 bytes")
 	}
 	if c.RiotAPIKey != "" && c.RiotPollInterval <= 0 {
-		return errors.New("GO_RIOT_POLL_INTERVAL must be a positive duration")
+		return errors.New("RIOT_POLL_INTERVAL must be a positive duration")
 	}
 	if c.RiotWatchLimit < 0 {
 		return errors.New("RIOT_AUTO_WATCH_LIMIT must not be negative")
 	}
 	if len(c.AdminUserIDs) == 0 {
-		return errors.New("GO_ADMIN_USER_IDS must contain at least one Discord user ID")
+		return errors.New("ADMIN_USER_IDS must contain at least one Discord user ID")
 	}
 	return nil
 }
@@ -295,9 +295,9 @@ func parseIDs(raw string) map[string]struct{} {
 func recordRoleIDs() map[string]string {
 	out := map[string]string{}
 	for record, key := range map[string]string{
-		"oracle":      "GO_RECORD_ROLE_ORACLE",
-		"hot_hand":    "GO_RECORD_ROLE_HOT_HAND",
-		"high_roller": "GO_RECORD_ROLE_HIGH_ROLLER",
+		"oracle":      "RECORD_ROLE_ORACLE",
+		"hot_hand":    "RECORD_ROLE_HOT_HAND",
+		"high_roller": "RECORD_ROLE_HIGH_ROLLER",
 	} {
 		if value := strings.TrimSpace(os.Getenv(key)); value != "" {
 			out[record] = value

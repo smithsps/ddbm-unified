@@ -91,13 +91,6 @@ func (s *Store) alerts(ctx context.Context, predicate, guildID string, at time.T
 	return out, rows.Err()
 }
 
-func (s *Store) AlertSubscribed(ctx context.Context, guildID, userID string, at time.Time) (bool, error) {
-	var n int
-	err := s.db.QueryRowContext(ctx,
-		"SELECT count(*) FROM betting_alerts WHERE guild_id=? AND user_id=? AND expires_at>?", guildID, userID, now(at)).Scan(&n)
-	return n > 0, err
-}
-
 // ------------------------------------------------------------- records ---
 
 // RecordHolder is the persisted winner of one betting record. A holder that no

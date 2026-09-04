@@ -1,4 +1,4 @@
-# Go service operations
+# Operations
 
 One process does everything: it serves the small administrative interface and
 its readiness endpoint, handles Discord interactions, and reconciles the
@@ -6,20 +6,23 @@ persistent market boards. The composition root is `cmd/ddbm`; it is the only
 package that wires the concrete SQLite, Discord, and domain adapters together.
 `internal/httpadmin` neither contains business SQL nor opens a database itself.
 
-Build and run it with `mise run go-run`, or check it with `mise run go-check`
+Build and run it with `mise run dev`, or check it with `mise run check`
 (gofmt, vet, tests).
 
 ## Required configuration
 
-Copy `deploy/go/.env.example` to the deployment secret store and provide these
-values:
+Copy `.env.example` to the deployment secret store and provide these values:
 
-- `GO_PUBLIC_BASE_URL` is the externally visible absolute URL. Register
-  `<GO_PUBLIC_BASE_URL>/auth/discord/callback` in the Discord OAuth2 app.
-- `GO_SESSION_SECRET` is at least 32 bytes of stable random secret material.
+- `HTTP_ADDR` is the address the process listens on (default `:8080`).
+- `PUBLIC_BASE_URL` is the externally visible absolute URL. Register
+  `<PUBLIC_BASE_URL>/auth/discord/callback` in the Discord OAuth2 app.
+- `COOKIE_SECURE` controls whether browsers return the session cookie over
+  HTTPS only; it defaults from `PUBLIC_BASE_URL` and should normally be left
+  unset outside loopback development.
+- `SESSION_SECRET` is at least 32 bytes of stable random secret material.
   Rotate it deliberately: rotation invalidates all admin sessions.
-- `GO_ADMIN_USER_IDS` is a comma-separated Discord user-ID allowlist.
-- `GO_DATABASE_PATH` is passed to the injected database adapter.
+- `ADMIN_USER_IDS` is a comma-separated Discord user-ID allowlist.
+- `DATABASE_PATH` is passed to the injected database adapter.
 - Discord OAuth needs `DISCORD_CLIENT_ID`, `DISCORD_CLIENT_SECRET`, and
   `DISCORD_GUILD_ID`. `DISCORD_BOT_TOKEN` is **required even when the gateway
   is disabled**: admin authorization checks guild membership through the bot
@@ -31,24 +34,24 @@ values:
 - `DISCORD_APP_ID` is optional. It is resolved from the gateway when unset,
   but slash commands cannot be registered without it if the gateway is off.
 
-The remaining operational controls are `GO_DAILY_RESET_HOUR` (defaults to 9,
-0–23), `GO_RECONCILE_INTERVAL` (default `5m`), `GO_OUTBOUND_TIMEOUT` (default
-`10s`), `GO_SESSION_TTL` (default `8h`), and `GO_GATEWAY_ENABLED` (default
+The remaining operational controls are `DAILY_RESET_HOUR` (defaults to 9,
+0–23), `RECONCILE_INTERVAL` (default `5m`), `OUTBOUND_TIMEOUT` (default
+`10s`), `SESSION_TTL` (default `8h`), and `DISCORD_GATEWAY_ENABLED` (default
 `false`). Durations use Go duration syntax.
 
 League controls: `RIOT_BETTING_QUEUES` (comma-separated queue IDs, default
 `420,440,400,490,710`), `RIOT_AUTO_WATCH_LIMIT` (default 40 accounts), and
-`GO_RIOT_POLL_INTERVAL` (default `1m`).
+`RIOT_POLL_INTERVAL` (default `1m`).
 
 Role controls, all optional and all inert when unset:
-`GO_BETTING_ALERT_ROLE_ID` is the role `/bet alerts` grants and revokes and the
-role a new market pings. `GO_RECORD_ROLE_ORACLE`, `GO_RECORD_ROLE_HOT_HAND`,
-and `GO_RECORD_ROLE_HIGH_ROLLER` are the roles that follow each betting record
+`BETTING_ALERT_ROLE_ID` is the role `/bet alerts` grants and revokes and the
+role a new market pings. `RECORD_ROLE_ORACLE`, `RECORD_ROLE_HOT_HAND`,
+and `RECORD_ROLE_HIGH_ROLLER` are the roles that follow each betting record
 holder. They are separate variables rather than one list so a typo cannot
 silently move every record onto the wrong role. The bot's own role must sit
 above every role it hands out, or Discord refuses the grant.
 
-`GO_DAILY_RESET_HOUR` is the UTC hour the economy day turns over; weekly
+`DAILY_RESET_HOUR` is the UTC hour the economy day turns over; weekly
 windows start on Monday at the same hour. It windows every daily/weekly vanity
 limit and the daily coin claim, so changing it on a live database re-windows
 in-flight limits. The legacy Elixir app used 11:00 UTC.
@@ -84,7 +87,7 @@ the distroless container intentionally does not include a shell probe client.
 
 ## Discord behaviour
 
-With `GO_GATEWAY_ENABLED=true` the process opens the gateway, registers the
+With `DISCORD_GATEWAY_ENABLED=true` the process opens the gateway, registers the
 guild command set (`/give`, `/token`, `/balance`, `/daily`, `/bet`) on start,
 and answers interactions. Registration failures are logged and do not stop
 startup: the previously registered commands stay in place.
@@ -99,7 +102,7 @@ Each market has one board message, tracked in `discord_market_messages` with
 the nonce its buttons carry. A button whose nonce does not match the stored
 board is refused, so a stale or forged custom ID is inert.
 
-Every `GO_RECONCILE_INTERVAL` (and once at startup) the process:
+Every `RECONCILE_INTERVAL` (and once at startup) the process:
 
 1. locks markets whose betting window has closed, and
 2. republishes every board whose message is missing, whose market has moved on,
@@ -135,7 +138,7 @@ page still works — it falls back to a free-text role ID.
 
 ## Betting alerts
 
-`/bet alerts on` grants `GO_BETTING_ALERT_ROLE_ID` until the next economy-day
+`/bet alerts on` grants `BETTING_ALERT_ROLE_ID` until the next economy-day
 boundary; `/bet alerts off` gives it straight back. When a market opens and at
 least one member is subscribed, the market channel gets one short ping message.
 It is deliberately separate from the board, which is edited many times and must
@@ -171,11 +174,11 @@ ID (`Name#TAG`) and platform. The Riot ID is resolved through Account-v1 when
 you link it, so a typo fails immediately rather than becoming an account that
 never appears in a game. Watching can be paused per account.
 
-The poller needs `GO_GATEWAY_ENABLED=true`: without the gateway nobody can
+The poller needs `DISCORD_GATEWAY_ENABLED=true`: without the gateway nobody can
 place a bet, so it stays idle rather than posting boards nobody can use. The
 admin League page still works, so accounts can be linked ahead of time.
 
-Every `GO_RIOT_POLL_INTERVAL` the poller works in priority order, so a rate
+Every `RIOT_POLL_INTERVAL` the poller works in priority order, so a rate
 limit costs discovery rather than settlement:
 
 1. **Settle** games that have finished.
@@ -216,7 +219,7 @@ go run ./cmd/ddbm-import -from /path/legacy.sqlite -to /path/ddbm.db \
 
 `-guild` is required because the legacy coin ledger, token ledger, and Riot
 links predate the per-guild columns the Go schema uses everywhere.
-`-reset-hour` must match `GO_DAILY_RESET_HOUR`: it windows every imported token
+`-reset-hour` must match `DAILY_RESET_HOUR`: it windows every imported token
 claim, and a mismatch would re-window in-flight limits.
 
 What comes across: guild members, the vanity token ledger, the coin ledger and

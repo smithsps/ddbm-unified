@@ -51,8 +51,8 @@
             config = {
               Cmd = [ "${ddbmPkg}/bin/ddbm" ];
               Env = [
-                "GO_HTTP_ADDR=:8080"
-                "GO_DATABASE_PATH=/data/ddbm.db"
+                "HTTP_ADDR=:8080"
+                "DATABASE_PATH=/data/ddbm.db"
                 "SSL_CERT_FILE=${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt"
               ];
               Labels = {

@@ -14,11 +14,11 @@ Toolchain comes from [mise](https://mise.jdx.dev) (`direnv allow`, or
 
 ```bash
 cp .env.example .env    # then fill it in
-mise run go-run         # bot + admin UI on :8080
-mise run go-check       # gofmt, go vet, go test
+mise run dev         # bot + admin UI on :8080
+mise run check       # gofmt, go vet, go test
 ```
 
-The bot connects to the real guild whenever `GO_GATEWAY_ENABLED=true` and a
+The bot connects to the real guild whenever `DISCORD_GATEWAY_ENABLED=true` and a
 token is set, so be deliberate about anything that posts to the guild.
 
 ## Deploy
@@ -26,7 +26,7 @@ token is set, so be deliberate about anything that posts to the guild.
 Prod runs as a podman container on the `tinyminiserver` homelab host.
 `mise run publish` builds the image with Nix and pushes it to the Forgejo
 registry; `bash scripts/deploy.sh tinyminiserver switch` from `~/homelab` then
-activates it. See [docs/go-operations.md](docs/go-operations.md) for
+activates it. See [docs/operations.md](docs/operations.md) for
 configuration, the access model, and the League integration.
 
 ## Migrating from the Elixir app
