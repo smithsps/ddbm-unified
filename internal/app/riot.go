@@ -461,9 +461,7 @@ func (s *Service) championDisplay(ctx context.Context, marketID string) (thumbna
 	for _, subject := range subjects {
 		lines = append(lines, s.championLine(ctx, subject.DisplayName, subject.ChampionID))
 	}
-	if len(subjects) == 1 {
-		thumbnail = s.Champions.IconURL(ctx, subjects[0].ChampionID)
-	}
+	thumbnail = s.Champions.IconURL(ctx, subjects[0].ChampionID)
 	playing = strings.Join(lines, "\n")
 	participants, err := s.Store.RiotMarketParticipants(ctx, marketID)
 	if err != nil {

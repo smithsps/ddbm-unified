@@ -50,7 +50,7 @@ func TestChampionDisplayBuildsTrackedAndFullRosterViews(t *testing.T) {
 		t.Fatal(err)
 	}
 	thumbnail, playing, _, err = svc.championDisplay(context.Background(), "lol-many")
-	if err != nil || thumbnail != "" || playing != "A — Wukong\nB — Olaf" {
+	if err != nil || thumbnail != "https://icons.test/MonkeyKing.png" || playing != "A — Wukong\nB — Olaf" {
 		t.Fatalf("multiple display = %q %q, %v", thumbnail, playing, err)
 	}
 	thumbnail, playing, lineup, err = svc.championDisplay(context.Background(), "plain-prop")
