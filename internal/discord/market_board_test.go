@@ -1,6 +1,7 @@
 package discord
 
 import (
+	"strings"
 	"testing"
 )
 
@@ -16,6 +17,30 @@ func TestMarketCustomIDRoundTrip(t *testing.T) {
 	}
 	if action.Identity != id || action.Action != "side" || action.Value != "win" {
 		t.Fatalf("parsed action = %#v", action)
+	}
+}
+
+func TestRenderMarketBoardUsesV2ChampionBlocksOnlyWhenPresent(t *testing.T) {
+	board := MarketBoard{Identity: MarketIdentity{MarketID: "42", Nonce: "nonce"}, Title: "League", FirstStake: 10, SecondStake: 20, State: MarketOpen, ThumbnailURL: "https://example.test/icon.png", PlayingSummary: "Player — Wukong", LineupSummary: "**Allies**: Wukong\n**Enemies**: Annie", BettorSummary: "Player: 10"}
+	message := RenderMarketBoard(board)
+	if message.V2 == nil || len(message.Embeds) != 0 || message.Content != "" {
+		t.Fatalf("message = %#v", message)
+	}
+	if message.V2.ThumbnailURL != board.ThumbnailURL {
+		t.Fatalf("thumbnail = %q", message.V2.ThumbnailURL)
+	}
+	joined := strings.Join(message.V2.Lines, "\n")
+	for _, want := range []string{"**Playing**", "**Allies**", "**Bets**"} {
+		if !strings.Contains(joined, want) {
+			t.Fatalf("lines %q missing %q", joined, want)
+		}
+	}
+	empty := RenderMarketBoard(MarketBoard{Identity: board.Identity, Title: board.Title, State: MarketOpen})
+	joined = strings.Join(empty.V2.Lines, "\n")
+	for _, unwanted := range []string{"**Playing**", "**Allies**", "**Bets**"} {
+		if strings.Contains(joined, unwanted) {
+			t.Fatalf("lines %q unexpectedly contain %q", joined, unwanted)
+		}
 	}
 }
 

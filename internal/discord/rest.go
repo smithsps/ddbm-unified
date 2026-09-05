@@ -2,6 +2,7 @@ package discord
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -60,14 +61,19 @@ func (r *REST) CreateMessage(ctx context.Context, channelID string, message port
 }
 
 func (r *REST) EditMessage(ctx context.Context, ref ports.MessageRef, message ports.Message) error {
+	edit := &discordgo.MessageEdit{ID: ref.MessageID, Channel: ref.ChannelID}
+	if message.V2 != nil {
+		edit.Flags = discordgo.MessageFlagsIsComponentsV2
+		edit.Content = stringPtr("")
+		edit.Embeds = embedPtr([]*discordgo.MessageEmbed{})
+		edit.Components = componentPtr(discordComponentsV2(message.V2, message.Components))
+	} else {
+		edit.Content = stringPtr(message.Content)
+		edit.Embeds = embedPtr(discordEmbeds(message.Embeds))
+		edit.Components = componentPtr(discordComponents(message.Components))
+	}
 	_, err := bounded(ctx, r.timeout(), func() (*discordgo.Message, error) {
-		return r.Session.ChannelMessageEditComplex(&discordgo.MessageEdit{
-			ID:         ref.MessageID,
-			Channel:    ref.ChannelID,
-			Content:    stringPtr(message.Content),
-			Embeds:     embedPtr(discordEmbeds(message.Embeds)),
-			Components: componentPtr(discordComponents(message.Components)),
-		})
+		return r.Session.ChannelMessageEditComplex(edit)
 	})
 	return discordError(err)
 }
@@ -135,6 +141,31 @@ func (r *REST) RemoveGuildMemberRole(ctx context.Context, guildID, userID, roleI
 		return struct{}{}, r.Session.GuildMemberRoleRemove(guildID, userID, roleID)
 	})
 	return discordError(err)
+}
+
+func (r *REST) ListApplicationEmojis(ctx context.Context) ([]ports.Emoji, error) {
+	emojis, err := bounded(ctx, r.timeout(), func() ([]*discordgo.Emoji, error) {
+		return r.Session.ApplicationEmojis(r.ApplicationID)
+	})
+	if err != nil {
+		return nil, discordError(err)
+	}
+	out := make([]ports.Emoji, 0, len(emojis))
+	for _, emoji := range emojis {
+		out = append(out, ports.Emoji{ID: emoji.ID, Name: emoji.Name})
+	}
+	return out, nil
+}
+
+func (r *REST) CreateApplicationEmoji(ctx context.Context, name string, imagePNG []byte) (ports.Emoji, error) {
+	image := "data:image/png;base64," + base64.StdEncoding.EncodeToString(imagePNG)
+	created, err := bounded(ctx, r.timeout(), func() (*discordgo.Emoji, error) {
+		return r.Session.ApplicationEmojiCreate(r.ApplicationID, &discordgo.EmojiParams{Name: name, Image: image})
+	})
+	if err != nil {
+		return ports.Emoji{}, discordError(err)
+	}
+	return ports.Emoji{ID: created.ID, Name: created.Name}, nil
 }
 
 func (r *REST) ListRecentMessages(ctx context.Context, channelID string, limit int) ([]ports.MessageWithRef, error) {
@@ -300,13 +331,19 @@ type messageSendWithNonce struct {
 	Components   []discordgo.MessageComponent `json:"components,omitempty"`
 	Nonce        string                       `json:"nonce,omitempty"`
 	EnforceNonce bool                         `json:"enforce_nonce,omitempty"`
+	Flags        discordgo.MessageFlags       `json:"flags,omitempty"`
 }
 
 func (r *REST) createMessage(channelID string, message ports.Message) (*discordgo.Message, error) {
 	endpoint := discordgo.EndpointChannelMessages(channelID)
-	payload := messageSendWithNonce{
-		Content: message.Content, Embeds: discordEmbeds(message.Embeds), Components: discordComponents(message.Components),
-		Nonce: message.Nonce, EnforceNonce: message.Nonce != "",
+	payload := messageSendWithNonce{Nonce: message.Nonce, EnforceNonce: message.Nonce != ""}
+	if message.V2 != nil {
+		payload.Flags = discordgo.MessageFlagsIsComponentsV2
+		payload.Components = discordComponentsV2(message.V2, message.Components)
+	} else {
+		payload.Content = message.Content
+		payload.Embeds = discordEmbeds(message.Embeds)
+		payload.Components = discordComponents(message.Components)
 	}
 	body, err := r.Session.RequestWithBucketID("POST", endpoint, payload, endpoint)
 	if err != nil {
@@ -364,6 +401,24 @@ func discordComponents(components []ports.Component) []discordgo.MessageComponen
 		rows = append(rows, discordgo.ActionsRow{Components: buttons})
 	}
 	return rows
+}
+
+func discordComponentsV2(v2 *ports.ComponentsV2, buttons []ports.Component) []discordgo.MessageComponent {
+	blocks := []discordgo.MessageComponent{}
+	if v2.ThumbnailURL != "" {
+		blocks = append(blocks, discordgo.Section{Components: []discordgo.MessageComponent{discordgo.TextDisplay{Content: v2.Header}}, Accessory: discordgo.Thumbnail{Media: discordgo.UnfurledMediaItem{URL: v2.ThumbnailURL}}})
+	} else {
+		blocks = append(blocks, discordgo.TextDisplay{Content: v2.Header})
+	}
+	for _, line := range v2.Lines {
+		blocks = append(blocks, discordgo.TextDisplay{Content: line})
+	}
+	blocks = append(blocks, discordComponents(buttons)...)
+	container := discordgo.Container{Components: blocks}
+	if v2.AccentColor != nil {
+		container.AccentColor = v2.AccentColor
+	}
+	return []discordgo.MessageComponent{container}
 }
 
 const (

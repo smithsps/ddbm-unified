@@ -42,3 +42,7 @@ func (*memoryDiscord) AddGuildMemberRole(context.Context, string, string, string
 func (*memoryDiscord) RemoveGuildMemberRole(context.Context, string, string, string) error {
 	return nil
 }
+func (*memoryDiscord) ListApplicationEmojis(context.Context) ([]ports.Emoji, error) { return nil, nil }
+func (*memoryDiscord) CreateApplicationEmoji(context.Context, string, []byte) (ports.Emoji, error) {
+	return ports.Emoji{}, nil
+}

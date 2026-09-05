@@ -35,5 +35,8 @@ type RiotMarket struct {
 // RiotSubject is one linked member playing in a watched game.
 type RiotSubject struct {
 	PUUID, DiscordUserID, DisplayName, PlatformID string
-	TeamID                                        int
+	TeamID, ChampionID                            int
 }
+
+// RiotParticipant is one player in a watched game, tracked or not.
+type RiotParticipant struct{ ChampionID, TeamID int }

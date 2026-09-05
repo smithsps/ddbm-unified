@@ -114,17 +114,20 @@ const (
 // MarketBoard is a read model supplied by application code. It does not
 // contain persistence behavior, and RenderMarketBoard has no side effects.
 type MarketBoard struct {
-	Identity      MarketIdentity
-	Title         string
-	Description   string
-	FirstLabel    string
-	SecondLabel   string
-	FirstStake    int64
-	SecondStake   int64
-	State         MarketState
-	LocksAt       time.Time
-	ResolvedSide  string
-	BettorSummary string
+	Identity       MarketIdentity
+	Title          string
+	Description    string
+	FirstLabel     string
+	SecondLabel    string
+	FirstStake     int64
+	SecondStake    int64
+	State          MarketState
+	LocksAt        time.Time
+	ResolvedSide   string
+	BettorSummary  string
+	ThumbnailURL   string
+	PlayingSummary string
+	LineupSummary  string
 }
 
 func RenderMarketBoard(board MarketBoard) ports.Message {
@@ -139,21 +142,20 @@ func RenderMarketBoard(board MarketBoard) ports.Message {
 	if description == "" {
 		description = marketStatus(board)
 	}
-	embed := ports.Embed{
-		Title:       board.Title,
-		Description: description,
-		Color:       marketColor(board.State),
-		Fields: []ports.EmbedField{
-			{Name: first, Value: fmt.Sprintf("%d coins", board.FirstStake), Inline: true},
-			{Name: second, Value: fmt.Sprintf("%d coins", board.SecondStake), Inline: true},
-		},
+	color := marketColor(board.State)
+	lines := []string{fmt.Sprintf("**%s**: %d coins\n**%s**: %d coins", first, board.FirstStake, second, board.SecondStake)}
+	if board.PlayingSummary != "" {
+		lines = append(lines, "**Playing**\n"+board.PlayingSummary)
+	}
+	if board.LineupSummary != "" {
+		lines = append(lines, board.LineupSummary)
 	}
 	if board.BettorSummary != "" {
-		embed.Fields = append(embed.Fields, ports.EmbedField{Name: "Bets", Value: board.BettorSummary})
+		lines = append(lines, "**Bets**\n"+board.BettorSummary)
 	}
 	message := ports.Message{
-		Embeds: []ports.Embed{embed},
-		Nonce:  board.Identity.Nonce,
+		Nonce: board.Identity.Nonce,
+		V2:    &ports.ComponentsV2{AccentColor: &color, Header: "**" + board.Title + "**\n" + description, ThumbnailURL: board.ThumbnailURL, Lines: lines},
 	}
 	if board.State == MarketOpen {
 		firstID := board.Identity.CustomID("side", "win")

@@ -71,6 +71,17 @@ func run(logger *slog.Logger) error {
 		AlertRoleID: cfg.BettingAlertRoleID, RecordRoleIDs: cfg.RecordRoleIDs,
 	}
 
+	var riotAPI riot.API
+	var riotAdmin httpadmin.RiotService
+	if cfg.RiotEnabled() {
+		client := riot.New(cfg.RiotAPIKey, cfg.OutboundTimeout)
+		riotAPI = client
+		riotAdmin = app.AdminRiot{Service: service, API: client}
+		champions := riot.NewChampions(cfg.OutboundTimeout, logger)
+		service.Champions = champions
+		service.ChampionEmojis = &app.ChampionEmojis{Discord: rest, Champions: champions, Clock: service.Clock}
+	}
+
 	var botUserID string
 	if cfg.GatewayEnabled {
 		if botUserID, err = openGateway(ctx, session, rest, service, cfg, logger); err != nil {
@@ -79,14 +90,6 @@ func run(logger *slog.Logger) error {
 		defer session.Close()
 	} else {
 		logger.Warn("Discord gateway is disabled; slash commands will not be served")
-	}
-
-	var riotAPI riot.API
-	var riotAdmin httpadmin.RiotService
-	if cfg.RiotEnabled() {
-		client := riot.New(cfg.RiotAPIKey, cfg.OutboundTimeout)
-		riotAPI = client
-		riotAdmin = app.AdminRiot{Service: service, API: client}
 	}
 
 	server, err := httpadmin.New(cfg, httpadmin.Dependencies{

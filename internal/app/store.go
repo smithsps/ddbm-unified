@@ -56,10 +56,11 @@ type Store interface {
 	DeleteRiotAccount(ctx context.Context, guildID, puuid string) error
 	RecordRiotPoll(ctx context.Context, guildID, puuid, status, failure string, at, next time.Time) error
 	DeferRiotAccount(ctx context.Context, guildID, puuid string, until time.Time) error
-	CreateRiotMarket(ctx context.Context, r domain.CreateMarketRequest, riot domain.RiotMarket, subjects []domain.RiotSubject) error
+	CreateRiotMarket(ctx context.Context, r domain.CreateMarketRequest, riot domain.RiotMarket, subjects []domain.RiotSubject, participants []domain.RiotParticipant) error
 	DueRiotMarkets(ctx context.Context, state string, at time.Time, limit int) ([]domain.RiotMarket, error)
 	GetRiotMarket(ctx context.Context, marketID string) (domain.RiotMarket, error)
 	RiotMarketSubjects(ctx context.Context, marketID string) ([]domain.RiotSubject, error)
+	RiotMarketParticipants(ctx context.Context, marketID string) ([]domain.RiotParticipant, error)
 	ScheduleRiotPoll(ctx context.Context, marketID string, next time.Time, failure string) error
 	RecordTrackingPoll(ctx context.Context, marketID string, misses int, next time.Time) error
 	AdvanceRiotMarket(ctx context.Context, marketID, state string, at, next time.Time) error

@@ -59,7 +59,12 @@ type Discord interface {
 	ListGuildRoles(context.Context, string) ([]Role, error)
 	AddGuildMemberRole(ctx context.Context, guildID, userID, roleID string) error
 	RemoveGuildMemberRole(ctx context.Context, guildID, userID, roleID string) error
+	ListApplicationEmojis(ctx context.Context) ([]Emoji, error)
+	CreateApplicationEmoji(ctx context.Context, name string, imagePNG []byte) (Emoji, error)
 }
+
+// Emoji is an application-owned emoji usable in messages sent by this bot.
+type Emoji struct{ ID, Name string }
 
 // Role is a Discord guild role. Managed roles belong to an integration or a
 // bot and cannot be granted, so the admin UI filters them out.
@@ -187,9 +192,19 @@ type Message struct {
 	Content    string
 	Embeds     []Embed
 	Components []Component
+	// V2 replaces Content and Embeds for Components V2 messages.
+	V2 *ComponentsV2
 	// Nonce is passed to Discord with enforce_nonce enabled. A board uses its
 	// persisted market nonce so a retried create cannot produce a second board.
 	Nonce string
+}
+
+// ComponentsV2 is the market board's grouped Components V2 layout.
+type ComponentsV2 struct {
+	AccentColor  *int
+	Header       string
+	ThumbnailURL string
+	Lines        []string
 }
 
 type Embed struct {

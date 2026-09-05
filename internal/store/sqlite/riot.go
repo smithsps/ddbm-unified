@@ -94,7 +94,7 @@ func (s *Store) DeferRiotAccount(ctx context.Context, guildID, puuid string, unt
 // CreateRiotMarket opens a market and its Riot tracking row in one
 // transaction, so a crash can never leave a market nothing will ever settle.
 // It reports domain.ErrConflict when the game already has a market.
-func (s *Store) CreateRiotMarket(ctx context.Context, r domain.CreateMarketRequest, riot domain.RiotMarket, subjects []domain.RiotSubject) error {
+func (s *Store) CreateRiotMarket(ctx context.Context, r domain.CreateMarketRequest, riot domain.RiotMarket, subjects []domain.RiotSubject, participants []domain.RiotParticipant) error {
 	if err := r.Market.Valid(); err != nil {
 		return err
 	}
@@ -126,8 +126,13 @@ VALUES(?,?,?,?,?,?,?,?,?,?,?)`,
 			return err
 		}
 		for _, subject := range subjects {
-			if _, err = c.ExecContext(ctx, "INSERT INTO riot_market_subjects(market_id,puuid,discord_user_id,display_name,platform_id,team_id) VALUES(?,?,?,?,?,?)",
-				r.Market.ID, subject.PUUID, subject.DiscordUserID, subject.DisplayName, subject.PlatformID, subject.TeamID); err != nil {
+			if _, err = c.ExecContext(ctx, "INSERT INTO riot_market_subjects(market_id,puuid,discord_user_id,display_name,platform_id,team_id,champion_id) VALUES(?,?,?,?,?,?,?)",
+				r.Market.ID, subject.PUUID, subject.DiscordUserID, subject.DisplayName, subject.PlatformID, subject.TeamID, subject.ChampionID); err != nil {
+				return err
+			}
+		}
+		for _, participant := range participants {
+			if _, err = c.ExecContext(ctx, "INSERT INTO riot_market_participants(market_id,champion_id,team_id) VALUES(?,?,?)", r.Market.ID, participant.ChampionID, participant.TeamID); err != nil {
 				return err
 			}
 		}
@@ -177,7 +182,7 @@ FROM riot_markets WHERE market_id=?`, marketID).Scan(&m.MarketID, &m.GameID, &m.
 }
 
 func (s *Store) RiotMarketSubjects(ctx context.Context, marketID string) ([]domain.RiotSubject, error) {
-	rows, err := s.db.QueryContext(ctx, "SELECT puuid,discord_user_id,display_name,platform_id,team_id FROM riot_market_subjects WHERE market_id=? ORDER BY display_name,puuid", marketID)
+	rows, err := s.db.QueryContext(ctx, "SELECT puuid,discord_user_id,display_name,platform_id,team_id,champion_id FROM riot_market_subjects WHERE market_id=? ORDER BY display_name,puuid", marketID)
 	if err != nil {
 		return nil, err
 	}
@@ -185,10 +190,27 @@ func (s *Store) RiotMarketSubjects(ctx context.Context, marketID string) ([]doma
 	out := []domain.RiotSubject{}
 	for rows.Next() {
 		var x domain.RiotSubject
-		if err = rows.Scan(&x.PUUID, &x.DiscordUserID, &x.DisplayName, &x.PlatformID, &x.TeamID); err != nil {
+		if err = rows.Scan(&x.PUUID, &x.DiscordUserID, &x.DisplayName, &x.PlatformID, &x.TeamID, &x.ChampionID); err != nil {
 			return nil, err
 		}
 		out = append(out, x)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) RiotMarketParticipants(ctx context.Context, marketID string) ([]domain.RiotParticipant, error) {
+	rows, err := s.db.QueryContext(ctx, "SELECT champion_id,team_id FROM riot_market_participants WHERE market_id=?", marketID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []domain.RiotParticipant{}
+	for rows.Next() {
+		var p domain.RiotParticipant
+		if err := rows.Scan(&p.ChampionID, &p.TeamID); err != nil {
+			return nil, err
+		}
+		out = append(out, p)
 	}
 	return out, rows.Err()
 }

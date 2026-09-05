@@ -36,12 +36,15 @@ type fakeDiscord struct {
 	// messages keeps every message the service posts, keyed by ID, so tests
 	// that involve more than one board (a market and a role menu) can tell
 	// them apart. roles is the guild's member->role state.
-	messages     map[string]ports.Message
-	notices      []string
-	lastResponse ports.Message
-	roles        map[string]map[string]bool
-	guildRoles   []ports.Role
-	roleErr      error
+	messages          map[string]ports.Message
+	notices           []string
+	lastResponse      ports.Message
+	roles             map[string]map[string]bool
+	guildRoles        []ports.Role
+	roleErr           error
+	applicationEmojis []ports.Emoji
+	createEmojiCalls  int
+	createEmojiErr    error
 }
 
 func (f *fakeDiscord) RegisterGuildCommands(context.Context, string, []ports.Command) error {
@@ -68,7 +71,7 @@ func (f *fakeDiscord) CreateMessage(_ context.Context, channelID string, m ports
 	f.messages[ref.MessageID] = m
 	// A plain notice (an alert ping, or a "settle this by hand" message) has no
 	// embeds and must not displace the board tests read back.
-	if len(m.Embeds) > 0 {
+	if m.V2 != nil {
 		f.board, f.boardRef = m, ref
 	} else {
 		f.notices = append(f.notices, m.Content)
@@ -86,7 +89,7 @@ func (f *fakeDiscord) EditMessage(_ context.Context, ref ports.MessageRef, m por
 		f.messages = map[string]ports.Message{}
 	}
 	f.messages[ref.MessageID] = m
-	if len(m.Embeds) > 0 {
+	if m.V2 != nil {
 		f.board = m
 	}
 	return nil
@@ -130,6 +133,23 @@ func (f *fakeDiscord) AddGuildMemberRole(_ context.Context, _, userID, roleID st
 
 func (f *fakeDiscord) RemoveGuildMemberRole(_ context.Context, _, userID, roleID string) error {
 	return f.setRole(userID, roleID, false)
+}
+
+func (f *fakeDiscord) ListApplicationEmojis(context.Context) ([]ports.Emoji, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]ports.Emoji(nil), f.applicationEmojis...), nil
+}
+func (f *fakeDiscord) CreateApplicationEmoji(_ context.Context, name string, _ []byte) (ports.Emoji, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.createEmojiCalls++
+	if f.createEmojiErr != nil {
+		return ports.Emoji{}, f.createEmojiErr
+	}
+	emoji := ports.Emoji{ID: "emoji-" + strconv.Itoa(f.createEmojiCalls), Name: name}
+	f.applicationEmojis = append(f.applicationEmojis, emoji)
+	return emoji, nil
 }
 
 func (f *fakeDiscord) setRole(userID, roleID string, held bool) error {
@@ -310,8 +330,8 @@ func TestPropCreatesOneBoardAndBetsUpdateIt(t *testing.T) {
 		t.Fatalf("project: %v", err)
 	}
 	board := fake.currentBoard()
-	if len(board.Embeds) == 0 || board.Embeds[0].Fields[0].Value != "150 coins" {
-		t.Fatalf("board does not show the stake: %+v", board.Embeds)
+	if board.V2 == nil || !strings.Contains(board.V2.Lines[0], "150 coins") {
+		t.Fatalf("board does not show the stake: %+v", board.V2)
 	}
 	if fake.created != 1 {
 		t.Fatalf("a bet posted a second board (%d total)", fake.created)
@@ -440,8 +460,8 @@ func TestFailedBoardRefreshAfterABetIsRepaired(t *testing.T) {
 	if err := svc.ProjectMarket(context.Background(), marketID); err == nil {
 		t.Fatal("expected the board refresh to fail while Discord is failing")
 	}
-	if board := fake.currentBoard(); board.Embeds[0].Fields[0].Value != "0 coins" {
-		t.Fatalf("board unexpectedly updated: %q", board.Embeds[0].Fields[0].Value)
+	if board := fake.currentBoard(); board.V2 == nil || !strings.Contains(board.V2.Lines[0], "0 coins") {
+		t.Fatalf("board unexpectedly updated: %#v", board.V2)
 	}
 	fake.mu.Lock()
 	fake.failEdit = 0
@@ -451,14 +471,14 @@ func TestFailedBoardRefreshAfterABetIsRepaired(t *testing.T) {
 	if err := svc.Reconcile(context.Background()); err != nil {
 		t.Fatalf("reconcile during backoff: %v", err)
 	}
-	if board := fake.currentBoard(); board.Embeds[0].Fields[0].Value != "0 coins" {
+	if board := fake.currentBoard(); board.V2 == nil || !strings.Contains(board.V2.Lines[0], "0 coins") {
 		t.Fatal("reconciliation ignored the retry backoff")
 	}
 	clock.advance(31 * time.Minute)
 	if err := svc.Reconcile(context.Background()); err != nil {
 		t.Fatalf("reconcile: %v", err)
 	}
-	if board := fake.currentBoard(); board.Embeds[0].Fields[0].Value != "120 coins" {
-		t.Fatalf("board after repair shows %q, want 120 coins", board.Embeds[0].Fields[0].Value)
+	if board := fake.currentBoard(); board.V2 == nil || !strings.Contains(board.V2.Lines[0], "120 coins") {
+		t.Fatalf("board after repair shows %#v, want 120 coins", board.V2)
 	}
 }

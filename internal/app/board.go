@@ -50,6 +50,10 @@ func (s *Service) ProjectMarket(ctx context.Context, marketID string) error {
 	if err != nil {
 		return err
 	}
+	thumbnailURL, playingSummary, lineupSummary, err := s.championDisplay(ctx, marketID)
+	if err != nil {
+		return err
+	}
 	identity := discord.MarketIdentity{MarketID: marketID, Nonce: projection.Nonce}
 	board := discord.MarketBoard{
 		Identity:      identity,
@@ -62,6 +66,7 @@ func (s *Service) ProjectMarket(ctx context.Context, marketID string) error {
 		LocksAt:       market.LocksAt,
 		ResolvedSide:  sideLabel(market, market.WinningSide),
 		BettorSummary: bettorSummary(bettors, marketID),
+		ThumbnailURL:  thumbnailURL, PlayingSummary: playingSummary, LineupSummary: lineupSummary,
 	}
 	boards := discord.MarketBoards{Discord: s.Discord}
 	now := s.now()

@@ -365,7 +365,7 @@ func (p *RiotPoller) maybeOpenMarket(ctx context.Context, game riot.LiveGame, in
 		teams[participant.TeamID] = true
 		subjects = append(subjects, domain.RiotSubject{
 			PUUID: account.PUUID, DiscordUserID: account.DiscordUserID,
-			DisplayName: accountName(account), PlatformID: account.PlatformID, TeamID: participant.TeamID,
+			DisplayName: accountName(account), PlatformID: account.PlatformID, TeamID: participant.TeamID, ChampionID: participant.ChampionID,
 		})
 	}
 	if len(subjects) == 0 {
@@ -382,13 +382,17 @@ func (p *RiotPoller) maybeOpenMarket(ctx context.Context, game riot.LiveGame, in
 		WinLabel: "Win", LoseLabel: "Loss",
 		LocksAt: game.StartedAt.Add(p.BettingWindow),
 	}
+	participants := make([]domain.RiotParticipant, 0, len(game.Participants))
+	for _, participant := range game.Participants {
+		participants = append(participants, domain.RiotParticipant{ChampionID: participant.ChampionID, TeamID: participant.TeamID})
+	}
 	err := p.store().CreateRiotMarket(ctx, domain.CreateMarketRequest{
 		Market: market, ActorID: systemActor, RequestKey: "riot:open:" + game.MatchID, Now: now,
 	}, domain.RiotMarket{
 		GameID: game.GameID, MatchID: game.MatchID, PlatformID: game.PlatformID,
 		RegionalRoute: riot.RegionalRoute(game.PlatformID), SubjectPUUID: subjects[0].PUUID,
 		GameStartedAt: game.StartedAt, NextPollAt: now.Add(p.TrackingInterval),
-	}, subjects)
+	}, subjects, participants)
 	if errors.Is(err, domain.ErrConflict) {
 		return nil // Another pass already opened this game.
 	}
@@ -440,4 +444,63 @@ func subjectNames(subjects []domain.RiotSubject) string {
 	default:
 		return strings.Join(names[:len(names)-1], ", ") + " & " + names[len(names)-1]
 	}
+}
+
+func (s *Service) championDisplay(ctx context.Context, marketID string) (thumbnail, playing, lineup string, err error) {
+	if s.Champions == nil {
+		return "", "", "", nil
+	}
+	subjects, err := s.Store.RiotMarketSubjects(ctx, marketID)
+	if err != nil {
+		return "", "", "", err
+	}
+	if len(subjects) == 0 {
+		return "", "", "", nil
+	}
+	lines := make([]string, 0, len(subjects))
+	for _, subject := range subjects {
+		lines = append(lines, s.championLine(ctx, subject.DisplayName, subject.ChampionID))
+	}
+	if len(subjects) == 1 {
+		thumbnail = s.Champions.IconURL(ctx, subjects[0].ChampionID)
+	}
+	playing = strings.Join(lines, "\n")
+	participants, err := s.Store.RiotMarketParticipants(ctx, marketID)
+	if err != nil {
+		return thumbnail, playing, "", err
+	}
+	lineup = s.teamLineup(ctx, subjects[0].TeamID, participants)
+	return thumbnail, playing, lineup, nil
+}
+
+func (s *Service) championLine(ctx context.Context, name string, championID int) string {
+	if mention := s.ChampionEmojis.Mention(ctx, championID); mention != "" {
+		name = mention + " " + name
+	}
+	if champion := s.Champions.DisplayName(ctx, championID); champion != "" {
+		name += " — " + champion
+	}
+	return name
+}
+
+func (s *Service) teamLineup(ctx context.Context, ourTeam int, participants []domain.RiotParticipant) string {
+	var allies, enemies []string
+	for _, participant := range participants {
+		name := s.Champions.DisplayName(ctx, participant.ChampionID)
+		if name == "" {
+			continue
+		}
+		if mention := s.ChampionEmojis.Mention(ctx, participant.ChampionID); mention != "" {
+			name = mention + " " + name
+		}
+		if participant.TeamID == ourTeam {
+			allies = append(allies, name)
+		} else {
+			enemies = append(enemies, name)
+		}
+	}
+	if len(allies) == 0 && len(enemies) == 0 {
+		return ""
+	}
+	return fmt.Sprintf("**Allies**: %s\n**Enemies**: %s", strings.Join(allies, ", "), strings.Join(enemies, ", "))
 }

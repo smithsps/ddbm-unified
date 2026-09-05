@@ -12,6 +12,7 @@ import (
 	"github.com/smithsps/ddbm-unified/internal/discord"
 	"github.com/smithsps/ddbm-unified/internal/domain"
 	"github.com/smithsps/ddbm-unified/internal/ports"
+	"github.com/smithsps/ddbm-unified/internal/riot"
 )
 
 // Service implements ports.Handler. The dispatcher has already acknowledged
@@ -29,8 +30,10 @@ type Service struct {
 	// AlertRoleID is pinged when a market opens and granted to members who opt
 	// in with /bet alerts. RecordRoleIDs maps a betting record to the role that
 	// marks its holder. Both are optional: empty means the feature is inert.
-	AlertRoleID   string
-	RecordRoleIDs map[string]string
+	AlertRoleID    string
+	RecordRoleIDs  map[string]string
+	Champions      riot.ChampionData
+	ChampionEmojis *ChampionEmojis
 }
 
 func (s *Service) now() time.Time {
