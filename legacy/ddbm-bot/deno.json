@@ -1,0 +1,10 @@
+{
+  "tasks": {
+    "dev": "deno run -A main.ts",
+    "build": "deno compile -A main.ts",
+    "deploy": "deno task build && ./deploy.sh"
+  },
+  "imports": {
+    "discord.js": "npm:discord.js@^14.16.3"
+  }
+}
