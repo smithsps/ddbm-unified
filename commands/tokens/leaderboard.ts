@@ -42,26 +42,26 @@ export default {
         }
       }
     } else {
-        const token = TOKENS.find((t) => t.id === target_token)!;
-        const title = token.name.replace(" token", "");
-        message.setTitle(`${title} Leaderboard`);
-    
-        const getTokenTotals = DbTransactions.GetTokenTotals(token.id);
-        if (getTokenTotals.ok && getTokenTotals.value.length > 0) {
-            const tokenTotals = getTokenTotals.value;
-            const fields = createEmbeddedLeaderboard(tokenTotals, 10);
+      const token = TOKENS.find((t) => t.id === target_token)!;
+      const title = token.name.replace(" token", "");
+      message.setTitle(`${title} Leaderboard`);
 
-            message.addFields(fields);
-        }
+      const getTokenTotals = DbTransactions.GetTokenTotals(token.id);
+      if (getTokenTotals.ok && getTokenTotals.value.length > 0) {
+        const tokenTotals = getTokenTotals.value;
+        const fields = createEmbeddedLeaderboard(tokenTotals, 10);
+
+        message.addFields(fields);
+      }
     }
 
-    await interaction.reply({embeds: [message], ephemeral: true});
+    await interaction.reply({ embeds: [message], ephemeral: true });
   },
 };
 
 function createEmbeddedLeaderboard(
   tokenTotals: TokenUserTotal[],
-  limit: number
+  limit: number,
 ): EmbedField[] {
   let postions = "";
   let names = "";

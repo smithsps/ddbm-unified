@@ -58,7 +58,7 @@ export default {
       case "leaderboard":
         await leaderboard.execute(interaction);
         break;
-      
+
       case "check":
       default: {
         await checkToken.execute(interaction);

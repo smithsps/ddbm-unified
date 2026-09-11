@@ -12,7 +12,7 @@ export default {
       "List recent token transactions.",
     ).addUserOption((option) =>
       option.setName("user").setDescription(
-        "The user receieving the token.",
+        "The user actions",
       ).setRequired(true)
     ),
 

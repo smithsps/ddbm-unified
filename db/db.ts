@@ -17,5 +17,16 @@ DB.exec(`
     amount NUMERIC NOT NULL,
     source TEXT,
     createdAt INTEGER
-  )
+  );
+
+  CREATE TABLE IF NOT EXISTS sanctions (
+    id TEXT NOT NULL PRIMARY KEY,
+    user_id TEXT NOT NULL,
+    sender_user_id TEXT,
+    type TEXT,
+    source TEXT,
+    days INTEGER,
+    createdAt INTEGER,
+    endsAt INTEGER
+  );
 `);
