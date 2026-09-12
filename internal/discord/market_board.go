@@ -125,6 +125,8 @@ type MarketBoard struct {
 	LocksAt        time.Time
 	ResolvedSide   string
 	BettorSummary  string
+	PayoutSummary  string
+	Condensed      bool
 	ThumbnailURL   string
 	PlayingSummary string
 	LineupSummary  string
@@ -143,15 +145,21 @@ func RenderMarketBoard(board MarketBoard) ports.Message {
 		description = marketStatus(board)
 	}
 	color := marketColor(board.State)
-	lines := []string{fmt.Sprintf("**%s**: %d coins\n**%s**: %d coins", first, board.FirstStake, second, board.SecondStake)}
+	lines := []string{}
+	if !board.Condensed {
+		lines = append(lines, marketTotals(board, first, second))
+	}
 	if board.PlayingSummary != "" {
 		lines = append(lines, "**Playing**\n"+board.PlayingSummary)
 	}
 	if board.LineupSummary != "" {
 		lines = append(lines, board.LineupSummary)
 	}
-	if board.BettorSummary != "" {
+	if !board.Condensed && board.BettorSummary != "" {
 		lines = append(lines, "**Bets**\n"+board.BettorSummary)
+	}
+	if board.PayoutSummary != "" {
+		lines = append(lines, "**Payouts**\n"+board.PayoutSummary)
 	}
 	message := ports.Message{
 		Nonce: board.Identity.Nonce,
@@ -175,11 +183,21 @@ func RenderMarketBoard(board MarketBoard) ports.Message {
 	return message
 }
 
+func marketTotals(board MarketBoard, first, second string) string {
+	total := board.FirstStake + board.SecondStake
+	if total <= 0 {
+		return fmt.Sprintf("**%s**: 0 coins\n**%s**: 0 coins", first, second)
+	}
+	firstPercent := board.FirstStake * 100 / total
+	secondPercent := board.SecondStake * 100 / total
+	return fmt.Sprintf("**%s**: %d coins (%d%%)\n**%s**: %d coins (%d%%)", first, board.FirstStake, firstPercent, second, board.SecondStake, secondPercent)
+}
+
 func marketStatus(board MarketBoard) string {
 	switch board.State {
 	case MarketOpen:
 		if !board.LocksAt.IsZero() {
-			return "Open until " + board.LocksAt.UTC().Format(time.RFC822)
+			return fmt.Sprintf("Open · locks <t:%d:R>", board.LocksAt.Unix())
 		}
 		return "Open for betting"
 	case MarketLocked:

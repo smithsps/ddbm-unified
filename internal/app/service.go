@@ -34,6 +34,7 @@ type Service struct {
 	RecordRoleIDs  map[string]string
 	Champions      riot.ChampionData
 	ChampionEmojis *ChampionEmojis
+	RoleEmojis     *RoleEmojis
 }
 
 func (s *Service) now() time.Time {

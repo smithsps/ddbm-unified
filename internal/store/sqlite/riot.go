@@ -199,7 +199,9 @@ func (s *Store) RiotMarketSubjects(ctx context.Context, marketID string) ([]doma
 }
 
 func (s *Store) RiotMarketParticipants(ctx context.Context, marketID string) ([]domain.RiotParticipant, error) {
-	rows, err := s.db.QueryContext(ctx, "SELECT champion_id,team_id FROM riot_market_participants WHERE market_id=?", marketID)
+	// The Spectator API does not expose lane assignments. Preserve its player
+	// order so the board's Top-to-Support columns stay stable for a game.
+	rows, err := s.db.QueryContext(ctx, "SELECT champion_id,team_id FROM riot_market_participants WHERE market_id=? ORDER BY rowid", marketID)
 	if err != nil {
 		return nil, err
 	}

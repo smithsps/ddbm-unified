@@ -408,6 +408,56 @@ SELECT coalesce(sum(CASE WHEN side='win' THEN stake ELSE 0 END),0),
 FROM bets WHERE market_id=? AND status IN ('escrowed','won','lost')`, marketID).Scan(&win, &lose, &bettors)
 	return win, lose, bettors, err
 }
+
+// MarketBettors returns each active or settled stake in placement order. A
+// board can therefore show who backed a market without exposing refunded bets.
+func (s *Store) MarketBettors(ctx context.Context, marketID string) ([]domain.MarketBettor, error) {
+	rows, err := s.db.QueryContext(ctx, `
+SELECT b.user_id, coalesce(nullif(gm.display_name,''), b.user_id), b.side, b.stake
+FROM bets b
+JOIN markets m ON m.id=b.market_id
+LEFT JOIN guild_members gm ON gm.guild_id=m.guild_id AND gm.user_id=b.user_id
+WHERE b.market_id=? AND b.status IN ('escrowed','won','lost')
+ORDER BY b.stake DESC, b.created_at, b.id`, marketID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	betters := []domain.MarketBettor{}
+	for rows.Next() {
+		var bettor domain.MarketBettor
+		if err := rows.Scan(&bettor.UserID, &bettor.DisplayName, &bettor.Side, &bettor.Stake); err != nil {
+			return nil, err
+		}
+		betters = append(betters, bettor)
+	}
+	return betters, rows.Err()
+}
+
+// MarketPayouts returns the successful settlement amounts for a resolved
+// board, in largest-payout order.
+func (s *Store) MarketPayouts(ctx context.Context, marketID string) ([]domain.MarketPayout, error) {
+	rows, err := s.db.QueryContext(ctx, `
+SELECT l.user_id, coalesce(nullif(gm.display_name,''), l.user_id), l.payout
+FROM settlement_lines l
+JOIN markets m ON m.id=l.market_id
+LEFT JOIN guild_members gm ON gm.guild_id=m.guild_id AND gm.user_id=l.user_id
+WHERE l.market_id=? AND l.payout > 0
+ORDER BY l.payout DESC, l.user_id`, marketID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	payouts := []domain.MarketPayout{}
+	for rows.Next() {
+		var payout domain.MarketPayout
+		if err := rows.Scan(&payout.UserID, &payout.DisplayName, &payout.Payout); err != nil {
+			return nil, err
+		}
+		payouts = append(payouts, payout)
+	}
+	return payouts, rows.Err()
+}
 func (s *Store) MarketSummaries(ctx context.Context, guildID string, limit int) ([]domain.MarketSummary, error) {
 	if limit <= 0 {
 		limit = 50

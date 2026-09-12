@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/smithsps/ddbm-unified/internal/discord"
@@ -46,7 +47,15 @@ func (s *Service) ProjectMarket(ctx context.Context, marketID string) error {
 	if err != nil {
 		return err
 	}
-	win, lose, bettors, err := s.Store.MarketTotals(ctx, marketID)
+	win, lose, _, err := s.Store.MarketTotals(ctx, marketID)
+	if err != nil {
+		return err
+	}
+	bettors, err := s.Store.MarketBettors(ctx, marketID)
+	if err != nil {
+		return err
+	}
+	payouts, err := s.Store.MarketPayouts(ctx, marketID)
 	if err != nil {
 		return err
 	}
@@ -65,7 +74,9 @@ func (s *Service) ProjectMarket(ctx context.Context, marketID string) error {
 		State:         discord.MarketState(market.State),
 		LocksAt:       market.LocksAt,
 		ResolvedSide:  sideLabel(market, market.WinningSide),
-		BettorSummary: bettorSummary(bettors, marketID),
+		BettorSummary: bettorSummary(bettors),
+		PayoutSummary: payoutSummary(payouts),
+		Condensed:     market.State != domain.MarketOpen && len(bettors) == 0,
 		ThumbnailURL:  thumbnailURL, PlayingSummary: playingSummary, LineupSummary: lineupSummary,
 	}
 	boards := discord.MarketBoards{Discord: s.Discord}
@@ -151,9 +162,36 @@ func sideLabel(m domain.Market, side string) string {
 	}
 }
 
-func bettorSummary(bettors int, marketID string) string {
-	if bettors == 0 {
-		return "No bets yet — market `" + marketID + "`"
+func bettorSummary(bettors []domain.MarketBettor) string {
+	if len(bettors) == 0 {
+		return "No bets yet"
 	}
-	return fmt.Sprintf("%d bettor(s) — market `%s`", bettors, marketID)
+	bySide := map[string][]string{domain.SideWin: {}, domain.SideLose: {}}
+	for _, bettor := range bettors {
+		name := bettor.DisplayName
+		if name == "" {
+			name = bettor.UserID
+		}
+		bySide[bettor.Side] = append(bySide[bettor.Side], fmt.Sprintf("%s (%d)", name, bettor.Stake))
+	}
+	lines := make([]string, 0, 2)
+	if entries := bySide[domain.SideWin]; len(entries) > 0 {
+		lines = append(lines, "Win: "+strings.Join(entries, ", "))
+	}
+	if entries := bySide[domain.SideLose]; len(entries) > 0 {
+		lines = append(lines, "Loss: "+strings.Join(entries, ", "))
+	}
+	return strings.Join(lines, "\n")
+}
+
+func payoutSummary(payouts []domain.MarketPayout) string {
+	entries := make([]string, 0, len(payouts))
+	for _, payout := range payouts {
+		name := payout.DisplayName
+		if name == "" {
+			name = payout.UserID
+		}
+		entries = append(entries, fmt.Sprintf("%s (%d)", name, payout.Payout))
+	}
+	return strings.Join(entries, ", ")
 }

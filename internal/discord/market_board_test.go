@@ -42,6 +42,23 @@ func TestRenderMarketBoardUsesV2ChampionBlocksOnlyWhenPresent(t *testing.T) {
 			t.Fatalf("lines %q unexpectedly contain %q", joined, unwanted)
 		}
 	}
+	settledEmpty := RenderMarketBoard(MarketBoard{Identity: board.Identity, Title: board.Title, State: MarketLocked, Condensed: true, BettorSummary: "No bets yet"})
+	joined = strings.Join(settledEmpty.V2.Lines, "\n")
+	for _, unwanted := range []string{"coins", "**Bets**", "No bets yet"} {
+		if strings.Contains(joined, unwanted) {
+			t.Fatalf("condensed lines %q unexpectedly contain %q", joined, unwanted)
+		}
+	}
+}
+
+func TestRenderMarketBoardShowsPercentagesAndPayouts(t *testing.T) {
+	board := MarketBoard{Identity: MarketIdentity{MarketID: "42", Nonce: "nonce"}, Title: "League", FirstLabel: "Win", SecondLabel: "Loss", FirstStake: 60, SecondStake: 40, State: MarketResolved, BettorSummary: "Win: Alice (60)\nLoss: Bob (40)", PayoutSummary: "Alice (100)"}
+	joined := strings.Join(RenderMarketBoard(board).V2.Lines, "\n")
+	for _, want := range []string{"Win**: 60 coins (60%)", "Loss**: 40 coins (40%)", "**Bets**", "**Payouts**\nAlice (100)"} {
+		if !strings.Contains(joined, want) {
+			t.Fatalf("lines %q missing %q", joined, want)
+		}
+	}
 }
 
 func TestRenderMarketBoardIsStableAndIdentifiesItsButtons(t *testing.T) {

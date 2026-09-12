@@ -370,6 +370,9 @@ func TestPropCreatesOneBoardAndBetsUpdateIt(t *testing.T) {
 	if board.V2 == nil || !strings.Contains(board.V2.Lines[0], "150 coins") {
 		t.Fatalf("board does not show the stake: %+v", board.V2)
 	}
+	if !strings.Contains(strings.Join(board.V2.Lines, "\n"), "**Bets**\nWin: alice (150)") {
+		t.Fatalf("board does not show the bettor: %+v", board.V2)
+	}
 	if fake.created != 1 {
 		t.Fatalf("a bet posted a second board (%d total)", fake.created)
 	}

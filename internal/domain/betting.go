@@ -51,6 +51,18 @@ type Bet struct {
 	Stake                  int64
 	CreatedAt              time.Time
 }
+
+// MarketBettor is the display data for one current stake on a market board.
+type MarketBettor struct {
+	UserID, DisplayName, Side string
+	Stake                     int64
+}
+
+// MarketPayout is one successful settlement shown on a resolved market board.
+type MarketPayout struct {
+	UserID, DisplayName string
+	Payout              int64
+}
 type CreateMarketRequest struct {
 	Market              Market
 	ActorID, RequestKey string

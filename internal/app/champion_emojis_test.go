@@ -43,14 +43,14 @@ func TestChampionDisplayBuildsTrackedAndFullRosterViews(t *testing.T) {
 		t.Fatal(err)
 	}
 	thumbnail, playing, lineup, err := svc.championDisplay(context.Background(), market.ID)
-	if err != nil || thumbnail == "" || playing != "Player — Wukong" || lineup != "**Allies**: Wukong\n**Enemies**: Annie" {
+	if err != nil || thumbnail == "" || playing != "Wukong Player" || lineup != "TOP  JG  MID  BOT  SUP\nWukong\nAnnie" {
 		t.Fatalf("display = %q %q %q, %v", thumbnail, playing, lineup, err)
 	}
 	if err := store.CreateRiotMarket(context.Background(), domain.CreateMarketRequest{Market: domain.Market{ID: "lol-many", GuildID: testGuild, Title: "League", CreatedBy: "system", SubjectID: "u1", WinLabel: "Win", LoseLabel: "Loss", LocksAt: time.Now()}, ActorID: "system", RequestKey: "many", Now: time.Now()}, domain.RiotMarket{GameID: "game-many", MatchID: "match-many", RegionalRoute: "americas", SubjectPUUID: "p1"}, []domain.RiotSubject{{PUUID: "p1", DisplayName: "A", TeamID: 100, ChampionID: 62}, {PUUID: "p2", DisplayName: "B", TeamID: 100, ChampionID: 2}}, nil); err != nil {
 		t.Fatal(err)
 	}
 	thumbnail, playing, _, err = svc.championDisplay(context.Background(), "lol-many")
-	if err != nil || thumbnail != "https://icons.test/MonkeyKing.png" || playing != "A — Wukong\nB — Olaf" {
+	if err != nil || thumbnail != "https://icons.test/MonkeyKing.png" || playing != "Wukong A\nOlaf B" {
 		t.Fatalf("multiple display = %q %q, %v", thumbnail, playing, err)
 	}
 	thumbnail, playing, lineup, err = svc.championDisplay(context.Background(), "plain-prop")
@@ -66,11 +66,31 @@ func TestChampionDisplayBuildsTrackedAndFullRosterViews(t *testing.T) {
 
 func TestTeamLineupSplitsTeamsAndSkipsUnknownChampions(t *testing.T) {
 	svc := &Service{Champions: fakeChampionData{names: map[int]string{1: "Annie", 2: "Olaf"}}}
-	if got := svc.teamLineup(context.Background(), 100, []domain.RiotParticipant{{ChampionID: 1, TeamID: 100}, {ChampionID: 2, TeamID: 200}, {ChampionID: 99, TeamID: 200}}); got != "**Allies**: Annie\n**Enemies**: Olaf" {
+	if got := svc.teamLineup(context.Background(), 100, []domain.RiotParticipant{{ChampionID: 1, TeamID: 100}, {ChampionID: 2, TeamID: 200}, {ChampionID: 99, TeamID: 200}}); got != "TOP  JG  MID  BOT  SUP\nAnnie\nOlaf" {
 		t.Fatalf("lineup = %q", got)
 	}
 	if got := svc.teamLineup(context.Background(), 100, nil); got != "" {
 		t.Fatalf("empty lineup = %q", got)
+	}
+}
+
+func TestRoleEmojiMentionsCacheAndFallBack(t *testing.T) {
+	clock := &fixedClock{t: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)}
+	fake := &fakeDiscord{}
+	emojis := &RoleEmojis{Discord: fake, Clock: clock}
+	mentions := emojis.Mentions(context.Background())
+	if got, want := len(mentions), len(roleOrder); got != want || fake.createEmojiCalls != want {
+		t.Fatalf("mentions = %q; created %d role emojis", mentions, fake.createEmojiCalls)
+	}
+	if mentions[0] != "<:ddbm_role_top:emoji-1>" || mentions[4] != "<:ddbm_role_support:emoji-5>" {
+		t.Fatalf("mentions = %q", mentions)
+	}
+	_ = emojis.Mentions(context.Background())
+	if fake.createEmojiCalls != len(roleOrder) {
+		t.Fatalf("created %d role emojis after cache hit", fake.createEmojiCalls)
+	}
+	if got := (&RoleEmojis{}).Mentions(context.Background()); len(got) != len(roleOrder) || got[0] != "" {
+		t.Fatalf("empty role emoji fallback = %q", got)
 	}
 }
 

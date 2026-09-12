@@ -28,6 +28,8 @@ type Store interface {
 	CreateMarket(context.Context, domain.CreateMarketRequest) error
 	GetMarket(ctx context.Context, guildID, id string) (domain.Market, error)
 	MarketTotals(ctx context.Context, marketID string) (win, lose int64, bettors int, err error)
+	MarketBettors(ctx context.Context, marketID string) ([]domain.MarketBettor, error)
+	MarketPayouts(ctx context.Context, marketID string) ([]domain.MarketPayout, error)
 	MarketSummaries(ctx context.Context, guildID string, limit int) ([]domain.MarketSummary, error)
 	MarketCreator(ctx context.Context, guildID, marketID string) (string, error)
 	BetExists(ctx context.Context, marketID, userID string) (bool, error)

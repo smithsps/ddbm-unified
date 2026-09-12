@@ -80,6 +80,7 @@ func run(logger *slog.Logger) error {
 		champions := riot.NewChampions(cfg.OutboundTimeout, logger)
 		service.Champions = champions
 		service.ChampionEmojis = &app.ChampionEmojis{Discord: rest, Champions: champions, Clock: service.Clock}
+		service.RoleEmojis = &app.RoleEmojis{Discord: rest, Clock: service.Clock}
 	}
 
 	var botUserID string

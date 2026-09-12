@@ -459,7 +459,11 @@ func (s *Service) championDisplay(ctx context.Context, marketID string) (thumbna
 	}
 	lines := make([]string, 0, len(subjects))
 	for _, subject := range subjects {
-		lines = append(lines, s.championLine(ctx, subject.DisplayName, subject.ChampionID))
+		champion := s.championCell(ctx, subject.ChampionID)
+		if champion == "" {
+			champion = "Champion unavailable"
+		}
+		lines = append(lines, champion+" "+subject.DisplayName)
 	}
 	thumbnail = s.Champions.IconURL(ctx, subjects[0].ChampionID)
 	playing = strings.Join(lines, "\n")
@@ -471,25 +475,12 @@ func (s *Service) championDisplay(ctx context.Context, marketID string) (thumbna
 	return thumbnail, playing, lineup, nil
 }
 
-func (s *Service) championLine(ctx context.Context, name string, championID int) string {
-	if mention := s.ChampionEmojis.Mention(ctx, championID); mention != "" {
-		name = mention + " " + name
-	}
-	if champion := s.Champions.DisplayName(ctx, championID); champion != "" {
-		name += " — " + champion
-	}
-	return name
-}
-
 func (s *Service) teamLineup(ctx context.Context, ourTeam int, participants []domain.RiotParticipant) string {
 	var allies, enemies []string
 	for _, participant := range participants {
-		name := s.Champions.DisplayName(ctx, participant.ChampionID)
+		name := s.championCell(ctx, participant.ChampionID)
 		if name == "" {
 			continue
-		}
-		if mention := s.ChampionEmojis.Mention(ctx, participant.ChampionID); mention != "" {
-			name = mention + " " + name
 		}
 		if participant.TeamID == ourTeam {
 			allies = append(allies, name)
@@ -500,5 +491,24 @@ func (s *Service) teamLineup(ctx context.Context, ourTeam int, participants []do
 	if len(allies) == 0 && len(enemies) == 0 {
 		return ""
 	}
-	return fmt.Sprintf("**Allies**: %s\n**Enemies**: %s", strings.Join(allies, ", "), strings.Join(enemies, ", "))
+	header := s.roleHeader(ctx)
+	return strings.Join([]string{header, strings.Join(allies, "  "), strings.Join(enemies, "  ")}, "\n")
+}
+
+func (s *Service) championCell(ctx context.Context, championID int) string {
+	if mention := s.ChampionEmojis.Mention(ctx, championID); mention != "" {
+		return mention
+	}
+	return s.Champions.DisplayName(ctx, championID)
+}
+
+func (s *Service) roleHeader(ctx context.Context) string {
+	mentions := s.RoleEmojis.Mentions(ctx)
+	fallbacks := []string{"TOP", "JG", "MID", "BOT", "SUP"}
+	for i, mention := range mentions {
+		if mention == "" {
+			mentions[i] = fallbacks[i]
+		}
+	}
+	return strings.Join(mentions, "  ")
 }
