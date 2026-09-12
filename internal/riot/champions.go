@@ -16,6 +16,7 @@ import (
 // ChampionData resolves a League champion ID to its display assets.
 type ChampionData interface {
 	DisplayName(context.Context, int) string
+	Tags(context.Context, int) []string
 	IconURL(context.Context, int) string
 	Slug(context.Context, int) string
 	IconBytes(context.Context, int) ([]byte, error)
@@ -36,7 +37,10 @@ type Champions struct {
 	failedAt  time.Time
 }
 
-type championInfo struct{ name, slug string }
+type championInfo struct {
+	name, slug string
+	tags       []string
+}
 
 func NewChampions(timeout time.Duration, logger *slog.Logger) *Champions {
 	return &Champions{HTTPClient: &http.Client{Timeout: timeout}, RefreshInterval: 24 * time.Hour, FailureBackoff: 5 * time.Minute, Logger: logger}
@@ -58,6 +62,14 @@ func (c *Champions) DisplayName(ctx context.Context, championID int) string {
 		return info.name
 	}
 	return fmt.Sprintf("Champion #%d", championID)
+}
+
+func (c *Champions) Tags(ctx context.Context, championID int) []string {
+	if championID <= 0 {
+		return nil
+	}
+	_, champs := c.snapshot(ctx)
+	return append([]string(nil), champs[championID].tags...)
 }
 
 func (c *Champions) IconURL(ctx context.Context, championID int) string {
@@ -147,8 +159,9 @@ func (c *Champions) fetch(ctx context.Context) (string, map[int]championInfo, er
 	version := versions[0]
 	var body struct {
 		Data map[string]struct {
-			Key  string `json:"key"`
-			Name string `json:"name"`
+			Key  string   `json:"key"`
+			Name string   `json:"name"`
+			Tags []string `json:"tags"`
 		} `json:"data"`
 	}
 	if err := c.getJSON(ctx, "/cdn/"+version+"/data/en_US/champion.json", &body); err != nil {
@@ -160,7 +173,7 @@ func (c *Champions) fetch(ctx context.Context) (string, map[int]championInfo, er
 		if err != nil {
 			continue
 		}
-		champs[id] = championInfo{name: entry.Name, slug: slug}
+		champs[id] = championInfo{name: entry.Name, slug: slug, tags: entry.Tags}
 	}
 	return version, champs, nil
 }

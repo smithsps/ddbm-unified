@@ -2,6 +2,7 @@ package httpadmin
 
 import (
 	"context"
+	"embed"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -17,6 +18,9 @@ import (
 	"github.com/smithsps/ddbm-unified/internal/ports"
 	"github.com/smithsps/ddbm-unified/internal/riot"
 )
+
+//go:embed assets/logo.svg assets/logo.png
+var staticAssets embed.FS
 
 // Dependencies are adapters supplied by the composition root. Every field is
 // an interface to preserve the boundary between HTTP and domain/storage code.
@@ -90,6 +94,26 @@ func New(cfg config.Config, deps Dependencies) (*Server, error) {
 func (s *Server) Router() http.Handler {
 	r := chi.NewRouter()
 	r.Use(securityHeaders)
+	r.Get("/assets/logo.svg", func(w http.ResponseWriter, r *http.Request) {
+		logo, err := staticAssets.ReadFile("assets/logo.svg")
+		if err != nil {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "image/svg+xml")
+		w.Header().Set("Cache-Control", "public, max-age=86400")
+		_, _ = w.Write(logo)
+	})
+	r.Get("/assets/logo.png", func(w http.ResponseWriter, r *http.Request) {
+		logo, err := staticAssets.ReadFile("assets/logo.png")
+		if err != nil {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "image/png")
+		w.Header().Set("Cache-Control", "public, max-age=86400")
+		_, _ = w.Write(logo)
+	})
 	r.Get("/", func(w http.ResponseWriter, r *http.Request) { http.Redirect(w, r, "/admin", http.StatusFound) })
 	r.Get("/healthz", s.health)
 	r.Get("/login", s.loginPage)

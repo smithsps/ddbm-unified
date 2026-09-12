@@ -95,6 +95,8 @@ func (c *Client) ActiveGame(ctx context.Context, puuid, platform string) (LiveGa
 			PUUID      string `json:"puuid"`
 			TeamID     int    `json:"teamId"`
 			ChampionID int    `json:"championId"`
+			Spell1ID   int    `json:"spell1Id"`
+			Spell2ID   int    `json:"spell2Id"`
 		} `json:"participants"`
 	}
 	if err := c.get(ctx, platformHost(platform), "/lol/spectator/v5/active-games/by-summoner/"+url.PathEscape(puuid), nil, &body); err != nil {
@@ -108,7 +110,7 @@ func (c *Client) ActiveGame(ctx context.Context, puuid, platform string) (LiveGa
 	}
 	game.MatchID = game.PlatformID + "_" + game.GameID
 	for _, p := range body.Participants {
-		game.Participants = append(game.Participants, LiveParticipant{PUUID: p.PUUID, TeamID: p.TeamID, ChampionID: p.ChampionID})
+		game.Participants = append(game.Participants, LiveParticipant{PUUID: p.PUUID, TeamID: p.TeamID, ChampionID: p.ChampionID, Spell1ID: p.Spell1ID, Spell2ID: p.Spell2ID})
 	}
 	return game, nil
 }

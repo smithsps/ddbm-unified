@@ -132,7 +132,7 @@ VALUES(?,?,?,?,?,?,?,?,?,?,?)`,
 			}
 		}
 		for _, participant := range participants {
-			if _, err = c.ExecContext(ctx, "INSERT INTO riot_market_participants(market_id,champion_id,team_id) VALUES(?,?,?)", r.Market.ID, participant.ChampionID, participant.TeamID); err != nil {
+			if _, err = c.ExecContext(ctx, "INSERT INTO riot_market_participants(market_id,champion_id,team_id,spell1_id,spell2_id) VALUES(?,?,?,?,?)", r.Market.ID, participant.ChampionID, participant.TeamID, participant.Spell1ID, participant.Spell2ID); err != nil {
 				return err
 			}
 		}
@@ -201,7 +201,7 @@ func (s *Store) RiotMarketSubjects(ctx context.Context, marketID string) ([]doma
 func (s *Store) RiotMarketParticipants(ctx context.Context, marketID string) ([]domain.RiotParticipant, error) {
 	// The Spectator API does not expose lane assignments. Preserve its player
 	// order so the board's Top-to-Support columns stay stable for a game.
-	rows, err := s.db.QueryContext(ctx, "SELECT champion_id,team_id FROM riot_market_participants WHERE market_id=? ORDER BY rowid", marketID)
+	rows, err := s.db.QueryContext(ctx, "SELECT champion_id,team_id,spell1_id,spell2_id FROM riot_market_participants WHERE market_id=? ORDER BY rowid", marketID)
 	if err != nil {
 		return nil, err
 	}
@@ -209,7 +209,7 @@ func (s *Store) RiotMarketParticipants(ctx context.Context, marketID string) ([]
 	out := []domain.RiotParticipant{}
 	for rows.Next() {
 		var p domain.RiotParticipant
-		if err := rows.Scan(&p.ChampionID, &p.TeamID); err != nil {
+		if err := rows.Scan(&p.ChampionID, &p.TeamID, &p.Spell1ID, &p.Spell2ID); err != nil {
 			return nil, err
 		}
 		out = append(out, p)

@@ -32,7 +32,7 @@ func TestActiveGameIsParsedIntoAMatchID(t *testing.T) {
 			t.Errorf("API key header = %q", got)
 		}
 		w.Write([]byte(`{"gameId":123456,"platformId":"na1","gameQueueConfigId":420,"gameStartTime":1788390000000,
-			"participants":[{"puuid":"p1","teamId":100,"championId":7},{"puuid":"p2","teamId":200,"championId":8}]}`))
+			"participants":[{"puuid":"p1","teamId":100,"championId":7,"spell1Id":11,"spell2Id":4},{"puuid":"p2","teamId":200,"championId":8}]}`))
 	})
 	game, err := client.ActiveGame(context.Background(), "p1", "NA1")
 	if err != nil {
@@ -43,6 +43,9 @@ func TestActiveGameIsParsedIntoAMatchID(t *testing.T) {
 	}
 	if game.QueueID != 420 || len(game.Participants) != 2 || game.StartedAt.IsZero() {
 		t.Fatalf("game = %+v", game)
+	}
+	if game.Participants[0].Spell1ID != 11 || game.Participants[0].Spell2ID != 4 {
+		t.Fatalf("summoner spells = %+v", game.Participants[0])
 	}
 }
 

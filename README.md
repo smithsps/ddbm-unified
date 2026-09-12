@@ -24,9 +24,18 @@ token is set, so be deliberate about anything that posts to the guild.
 ## Deploy
 
 Prod runs as a podman container on the `tinyminiserver` homelab host.
-`mise run publish` builds the image with Nix and pushes it to the Forgejo
-registry; `bash scripts/deploy.sh tinyminiserver switch` from `~/homelab` then
-activates it. See [docs/operations.md](docs/operations.md) for
+Publish the image, then use the homelab deploy script to update the personal
+containers on `tinyminiserver`:
+
+```bash
+mise run publish
+cd ~/homelab
+bash scripts/deploy.sh tinyminiserver switch
+```
+
+The first command builds the image with Nix and pushes it to the Forgejo
+registry; the second applies the refreshed container configuration. See
+[docs/operations.md](docs/operations.md) for
 configuration, the access model, and the League integration.
 
 ## Migrating from the Elixir app

@@ -3,6 +3,7 @@ package discord
 import (
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestMarketCustomIDRoundTrip(t *testing.T) {
@@ -58,6 +59,18 @@ func TestRenderMarketBoardShowsPercentagesAndPayouts(t *testing.T) {
 		if !strings.Contains(joined, want) {
 			t.Fatalf("lines %q missing %q", joined, want)
 		}
+	}
+}
+
+func TestRenderMarketBoardPutsOpenLockCountdownLast(t *testing.T) {
+	locksAt := time.Unix(1_800_000_000, 0)
+	board := MarketBoard{Identity: MarketIdentity{MarketID: "42", Nonce: "nonce"}, Title: "League", State: MarketOpen, LocksAt: locksAt}
+	message := RenderMarketBoard(board)
+	if strings.Contains(message.V2.Header, "Locks") {
+		t.Fatalf("header includes lock countdown: %q", message.V2.Header)
+	}
+	if got, want := message.V2.Lines[len(message.V2.Lines)-1], "Locks <t:1800000000:R>"; got != want {
+		t.Fatalf("last line = %q, want %q", got, want)
 	}
 }
 

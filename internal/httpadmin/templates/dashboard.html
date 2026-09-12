@@ -1,5 +1,5 @@
 {{define "dashboard"}}{{template "layout" .}}{{end}}
-{{define "content"}}<main><h1>Administration</h1><p>Signed in as {{.UserID}}.</p>{{if .Notice}}<p class="notice">{{.Notice}}</p>{{end}}{{if .Error}}<p class="error">{{.Error}}</p>{{end}}
+{{define "content"}}<main class="page"><h1>Administration</h1><p>Signed in as {{.UserID}}.</p>{{if .Notice}}<p class="notice">{{.Notice}}</p>{{end}}{{if .Error}}<p class="error">{{.Error}}</p>{{end}}
 <h2>Economy</h2><form method="post" action="/admin/economy/adjust"><input type="hidden" name="csrf" value="{{.CSRF}}"><label>Discord user ID <input required name="user_id"></label><label>Amount (may be negative) <input required name="amount" inputmode="numeric"></label><label>Reason <input required name="reason" maxlength="240"></label><button>Record adjustment</button></form>
 <h2>Markets</h2><form method="post" action="/admin/markets/recover"><input type="hidden" name="csrf" value="{{.CSRF}}"><label>Match ID <input required name="match_id"></label><label>Reason <input required name="reason" maxlength="240"></label><button>Recover market</button></form>
 <p><a href="/admin/markets">Open market listing</a></p></main>{{end}}

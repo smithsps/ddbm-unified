@@ -46,8 +46,8 @@ type LiveGame struct {
 }
 
 type LiveParticipant struct {
-	PUUID              string
-	TeamID, ChampionID int
+	PUUID                                  string
+	TeamID, ChampionID, Spell1ID, Spell2ID int
 }
 
 // Match is a finished game, from Match-v5.

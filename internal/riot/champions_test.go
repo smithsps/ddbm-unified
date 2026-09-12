@@ -27,7 +27,7 @@ func writeChampionData(w http.ResponseWriter, path string) bool {
 	case "/api/versions.json":
 		_, _ = w.Write([]byte(`["14.15.1"]`))
 	case "/cdn/14.15.1/data/en_US/champion.json":
-		_, _ = w.Write([]byte(`{"data":{"MonkeyKing":{"key":"62","name":"Wukong"}}}`))
+		_, _ = w.Write([]byte(`{"data":{"MonkeyKing":{"key":"62","name":"Wukong","tags":["Fighter","Tank"]}}}`))
 	default:
 		return false
 	}
@@ -50,6 +50,9 @@ func TestIconURLBuildsTheDataDragonCDNPath(t *testing.T) {
 	}
 	if got := c.Slug(context.Background(), 62); got != "MonkeyKing" {
 		t.Fatalf("Slug = %q", got)
+	}
+	if got := c.Tags(context.Background(), 62); len(got) != 2 || got[0] != "Fighter" || got[1] != "Tank" {
+		t.Fatalf("Tags = %q", got)
 	}
 }
 

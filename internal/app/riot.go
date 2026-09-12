@@ -384,7 +384,7 @@ func (p *RiotPoller) maybeOpenMarket(ctx context.Context, game riot.LiveGame, in
 	}
 	participants := make([]domain.RiotParticipant, 0, len(game.Participants))
 	for _, participant := range game.Participants {
-		participants = append(participants, domain.RiotParticipant{ChampionID: participant.ChampionID, TeamID: participant.TeamID})
+		participants = append(participants, domain.RiotParticipant{ChampionID: participant.ChampionID, TeamID: participant.TeamID, Spell1ID: participant.Spell1ID, Spell2ID: participant.Spell2ID})
 	}
 	err := p.store().CreateRiotMarket(ctx, domain.CreateMarketRequest{
 		Market: market, ActorID: systemActor, RequestKey: "riot:open:" + game.MatchID, Now: now,
@@ -476,23 +476,109 @@ func (s *Service) championDisplay(ctx context.Context, marketID string) (thumbna
 }
 
 func (s *Service) teamLineup(ctx context.Context, ourTeam int, participants []domain.RiotParticipant) string {
-	var allies, enemies []string
+	var allyParticipants, enemyParticipants []domain.RiotParticipant
 	for _, participant := range participants {
-		name := s.championCell(ctx, participant.ChampionID)
-		if name == "" {
-			continue
-		}
 		if participant.TeamID == ourTeam {
-			allies = append(allies, name)
+			allyParticipants = append(allyParticipants, participant)
 		} else {
-			enemies = append(enemies, name)
+			enemyParticipants = append(enemyParticipants, participant)
 		}
 	}
+	allies := s.teamCells(ctx, allyParticipants)
+	enemies := s.teamCells(ctx, enemyParticipants)
 	if len(allies) == 0 && len(enemies) == 0 {
 		return ""
 	}
 	header := s.roleHeader(ctx)
-	return strings.Join([]string{header, strings.Join(allies, "  "), strings.Join(enemies, "  ")}, "\n")
+	lines := []string{header}
+	if len(allies) > 0 {
+		lines = append(lines, strings.Join(allies, "  "))
+	}
+	if len(enemies) > 0 {
+		lines = append(lines, strings.Join(enemies, "  "))
+	}
+	return strings.Join(lines, "\n")
+}
+
+func (s *Service) teamCells(ctx context.Context, participants []domain.RiotParticipant) []string {
+	ordered := s.orderTeamByRole(ctx, participants)
+	cells := make([]string, 0, len(ordered))
+	for _, participant := range ordered {
+		if name := s.championCell(ctx, participant.ChampionID); name != "" {
+			cells = append(cells, name)
+		}
+	}
+	return cells
+}
+
+const (
+	laneTop = iota
+	laneJungle
+	laneMid
+	laneBot
+	laneSupport
+)
+
+// orderTeamByRole picks the highest-scoring one-to-one assignment of a
+// five-player team to the normal Top/Jungle/Mid/Bot/Support board order.
+// Spectator-v5 does not provide live positions, so this deliberately small
+// scorer uses the highly reliable Smite signal plus Data Dragon champion tags.
+func (s *Service) orderTeamByRole(ctx context.Context, team []domain.RiotParticipant) []domain.RiotParticipant {
+	if len(team) != 5 || s.Champions == nil {
+		return team
+	}
+	bestScore := -1 << 30
+	best := append([]domain.RiotParticipant(nil), team...)
+	used := make([]bool, len(team))
+	chosen := make([]domain.RiotParticipant, len(team))
+	var assign func(role, score int)
+	assign = func(role, score int) {
+		if role == len(chosen) {
+			if score > bestScore {
+				bestScore = score
+				copy(best, chosen)
+			}
+			return
+		}
+		for i, participant := range team {
+			if used[i] {
+				continue
+			}
+			used[i] = true
+			chosen[role] = participant
+			assign(role+1, score+s.roleScore(ctx, participant, role))
+			used[i] = false
+		}
+	}
+	assign(0, 0)
+	return best
+}
+
+func (s *Service) roleScore(ctx context.Context, participant domain.RiotParticipant, role int) int {
+	if participant.Spell1ID == 11 || participant.Spell2ID == 11 { // Smite
+		if role == laneJungle {
+			return 100
+		}
+		return -100
+	}
+	score := 0
+	for _, tag := range s.Champions.Tags(ctx, participant.ChampionID) {
+		switch tag {
+		case "Fighter":
+			score += []int{7, 5, 2, 1, 1}[role]
+		case "Tank":
+			score += []int{6, 4, 1, 0, 5}[role]
+		case "Mage":
+			score += []int{1, 1, 7, 2, 3}[role]
+		case "Assassin":
+			score += []int{3, 5, 7, 0, 0}[role]
+		case "Marksman":
+			score += []int{2, 1, 1, 8, 2}[role]
+		case "Support":
+			score += []int{1, 1, 2, 2, 8}[role]
+		}
+	}
+	return score
 }
 
 func (s *Service) championCell(ctx context.Context, championID int) string {

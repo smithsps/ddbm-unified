@@ -13,10 +13,14 @@ import (
 
 type fakeChampionData struct {
 	names, slugs map[int]string
+	tags         map[int][]string
 	icons        map[int][]byte
 }
 
 func (f fakeChampionData) DisplayName(_ context.Context, id int) string { return f.names[id] }
+func (f fakeChampionData) Tags(_ context.Context, id int) []string {
+	return append([]string(nil), f.tags[id]...)
+}
 func (f fakeChampionData) IconURL(_ context.Context, id int) string {
 	if f.slugs[id] == "" {
 		return ""
@@ -71,6 +75,21 @@ func TestTeamLineupSplitsTeamsAndSkipsUnknownChampions(t *testing.T) {
 	}
 	if got := svc.teamLineup(context.Background(), 100, nil); got != "" {
 		t.Fatalf("empty lineup = %q", got)
+	}
+}
+
+func TestTeamLineupInfersNormalRoleOrder(t *testing.T) {
+	svc := &Service{Champions: fakeChampionData{
+		names: map[int]string{1: "Top", 2: "Jungle", 3: "Mid", 4: "Bot", 5: "Support"},
+		tags: map[int][]string{
+			1: {"Fighter"}, 2: {"Fighter"}, 3: {"Mage"}, 4: {"Marksman"}, 5: {"Support"},
+		},
+	}}
+	team := []domain.RiotParticipant{
+		{ChampionID: 4, TeamID: 100}, {ChampionID: 5, TeamID: 100}, {ChampionID: 2, TeamID: 100, Spell1ID: 11}, {ChampionID: 3, TeamID: 100}, {ChampionID: 1, TeamID: 100},
+	}
+	if got, want := svc.teamLineup(context.Background(), 100, team), "TOP  JG  MID  BOT  SUP\nTop  Jungle  Mid  Bot  Support"; got != want {
+		t.Fatalf("lineup = %q, want %q", got, want)
 	}
 }
 

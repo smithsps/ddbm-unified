@@ -39,4 +39,4 @@ type RiotSubject struct {
 }
 
 // RiotParticipant is one player in a watched game, tracked or not.
-type RiotParticipant struct{ ChampionID, TeamID int }
+type RiotParticipant struct{ ChampionID, TeamID, Spell1ID, Spell2ID int }

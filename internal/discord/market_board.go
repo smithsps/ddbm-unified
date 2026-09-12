@@ -141,7 +141,7 @@ func RenderMarketBoard(board MarketBoard) ports.Message {
 		second = "Second option"
 	}
 	description := board.Description
-	if description == "" {
+	if description == "" && board.State != MarketOpen {
 		description = marketStatus(board)
 	}
 	color := marketColor(board.State)
@@ -161,9 +161,12 @@ func RenderMarketBoard(board MarketBoard) ports.Message {
 	if board.PayoutSummary != "" {
 		lines = append(lines, "**Payouts**\n"+board.PayoutSummary)
 	}
+	if board.State == MarketOpen && !board.LocksAt.IsZero() {
+		lines = append(lines, fmt.Sprintf("Locks <t:%d:R>", board.LocksAt.Unix()))
+	}
 	message := ports.Message{
 		Nonce: board.Identity.Nonce,
-		V2:    &ports.ComponentsV2{AccentColor: &color, Header: "**" + board.Title + "**\n" + description, ThumbnailURL: board.ThumbnailURL, Lines: lines},
+		V2:    &ports.ComponentsV2{AccentColor: &color, Header: marketHeader(board.Title, description), ThumbnailURL: board.ThumbnailURL, Lines: lines},
 	}
 	if board.State == MarketOpen {
 		firstID := board.Identity.CustomID("side", "win")
@@ -183,6 +186,14 @@ func RenderMarketBoard(board MarketBoard) ports.Message {
 	return message
 }
 
+func marketHeader(title, description string) string {
+	header := "**" + title + "**"
+	if description != "" {
+		header += "\n" + description
+	}
+	return header
+}
+
 func marketTotals(board MarketBoard, first, second string) string {
 	total := board.FirstStake + board.SecondStake
 	if total <= 0 {
@@ -196,9 +207,6 @@ func marketTotals(board MarketBoard, first, second string) string {
 func marketStatus(board MarketBoard) string {
 	switch board.State {
 	case MarketOpen:
-		if !board.LocksAt.IsZero() {
-			return fmt.Sprintf("Open · locks <t:%d:R>", board.LocksAt.Unix())
-		}
 		return "Open for betting"
 	case MarketLocked:
 		return "Betting is locked"
