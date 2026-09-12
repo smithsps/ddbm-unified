@@ -70,6 +70,16 @@ func (s *Store) VanityReceived(ctx context.Context, guildID, userID string) (map
 	return out, rows.Err()
 }
 
+// VanityGivenTo counts how many tokens of a kind one member has given
+// another, all time.
+func (s *Store) VanityGivenTo(ctx context.Context, guildID, giverID, recipientID string, kind domain.VanityType) (int, error) {
+	var n int
+	err := s.db.QueryRowContext(ctx,
+		"SELECT count(*) FROM vanity_claims WHERE guild_id=? AND giver_id=? AND recipient_id=? AND kind=?",
+		guildID, giverID, recipientID, kind).Scan(&n)
+	return n, err
+}
+
 // VanityTopRecipients ranks members by tokens received, all time.
 func (s *Store) VanityTopRecipients(ctx context.Context, guildID string, kind domain.VanityType, limit int) ([]domain.VanityLeaderboardEntry, error) {
 	if limit <= 0 {

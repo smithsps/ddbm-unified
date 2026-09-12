@@ -22,6 +22,7 @@ type Store interface {
 	ClaimVanity(context.Context, domain.VanityClaimRequest) error
 	VanityTotals(ctx context.Context, guildID, userID string, kind domain.VanityType, at time.Time) (daily, weekly int, err error)
 	VanityReceived(ctx context.Context, guildID, userID string) (map[domain.VanityType]int, error)
+	VanityGivenTo(ctx context.Context, guildID, giverID, recipientID string, kind domain.VanityType) (int, error)
 	VanityTopRecipients(ctx context.Context, guildID string, kind domain.VanityType, limit int) ([]domain.VanityLeaderboardEntry, error)
 
 	CreateMarket(context.Context, domain.CreateMarketRequest) error

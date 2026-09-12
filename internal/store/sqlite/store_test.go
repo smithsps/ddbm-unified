@@ -137,6 +137,34 @@ func TestClaimVanityEnforcesLimitsAndReplay(t *testing.T) {
 	}
 }
 
+func TestVanityGivenToCountsOnlyThatGiverAndRecipient(t *testing.T) {
+	s := newStore(t)
+	ctx := context.Background()
+	claim := func(giver, recipient, key string, when time.Time) error {
+		return s.ClaimVanity(ctx, domain.VanityClaimRequest{
+			GuildID: guild, GiverID: giver, RecipientID: recipient,
+			Type: domain.VanityCarry, RequestKey: key, Now: when,
+		})
+	}
+	if err := claim("giver", "taker", "v1", at(12)); err != nil {
+		t.Fatalf("first claim: %v", err)
+	}
+	if err := claim("giver", "taker", "v2", at(12).AddDate(0, 0, 1)); err != nil {
+		t.Fatalf("second claim: %v", err)
+	}
+	// A different giver, and a claim of a different kind, must not count.
+	if err := claim("someone-else", "taker", "v3", at(12).AddDate(0, 0, 2)); err != nil {
+		t.Fatalf("other giver's claim: %v", err)
+	}
+	n, err := s.VanityGivenTo(ctx, guild, "giver", "taker", domain.VanityCarry)
+	if err != nil || n != 2 {
+		t.Fatalf("given to = %d, err = %v, want 2", n, err)
+	}
+	if n, err := s.VanityGivenTo(ctx, guild, "giver", "taker", domain.VanityLeader); err != nil || n != 0 {
+		t.Fatalf("given to (wrong kind) = %d, err = %v, want 0", n, err)
+	}
+}
+
 func openMarket(t *testing.T, s *Store, id string) {
 	t.Helper()
 	err := s.CreateMarket(context.Background(), domain.CreateMarketRequest{

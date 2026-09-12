@@ -64,6 +64,7 @@ func tokenChoices() []ports.Choice {
 		{Name: "Leader", Value: "leader"},
 		{Name: "Streamer", Value: "streamer"},
 		{Name: "Toxic", Value: "toxic"},
+		{Name: "Voyeurcus", Value: "voyeurcus"},
 	}
 }
 

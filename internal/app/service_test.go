@@ -273,6 +273,43 @@ func TestGiveReportsRemainingAllowanceAndStopsAtTheLimit(t *testing.T) {
 	if reply := fake.lastReply(t); !strings.Contains(reply, "yourself") {
 		t.Fatalf("self-give reply = %q", reply)
 	}
+	// Only the one successful give above should have announced anything.
+	if len(fake.notices) != 1 {
+		t.Fatalf("notices = %q, want exactly one", fake.notices)
+	}
+}
+
+func TestGiveAnnouncesPubliclyWithBothGiverAndRecipientTotals(t *testing.T) {
+	svc, fake, _, _ := newService(t)
+	handle(t, svc, command("giver", "give", "", map[string]string{"user": "taker", "token": "carry"}))
+	handle(t, svc, command("someone-else", "give", "", map[string]string{"user": "taker", "token": "carry"}))
+	handle(t, svc, command("giver", "give", "", map[string]string{"user": "taker", "token": "carry"}))
+	if len(fake.notices) != 3 {
+		t.Fatalf("notices = %q, want three", fake.notices)
+	}
+	// taker's third carry token overall, and giver's second one to taker.
+	want := "<@giver> gave <@taker> a **carry** token! (3rd overall, <@giver>'s 2nd given to them)"
+	if got := fake.notices[2]; got != want {
+		t.Fatalf("notice = %q, want %q", got, want)
+	}
+}
+
+func TestOnlyTheRestrictedGiverCanGiveAVoyeurcusToken(t *testing.T) {
+	svc, fake, _, _ := newService(t)
+	handle(t, svc, command("giver", "give", "", map[string]string{"user": "taker", "token": "voyeurcus"}))
+	if reply := fake.lastReply(t); !strings.Contains(reply, "Only <@"+domain.VoyeurcusGiverID+">") {
+		t.Fatalf("unrestricted giver reply = %q", reply)
+	}
+	if len(fake.notices) != 0 {
+		t.Fatalf("notices = %q, want none: an unauthorized give must not announce", fake.notices)
+	}
+	handle(t, svc, command(domain.VoyeurcusGiverID, "give", "", map[string]string{"user": "taker", "token": "voyeurcus"}))
+	if reply := fake.lastReply(t); !strings.Contains(reply, "voyeurcus") {
+		t.Fatalf("restricted giver reply = %q", reply)
+	}
+	if len(fake.notices) != 1 {
+		t.Fatalf("notices = %q, want one", fake.notices)
+	}
 }
 
 func TestDailyPaysOncePerWindowAndOpensTheAccount(t *testing.T) {

@@ -23,6 +23,16 @@ func TestVanityLimits(t *testing.T) {
 		t.Fatal("leader weekly limit")
 	}
 }
+
+func TestVoyeurcusIsRestrictedToOneGiver(t *testing.T) {
+	giverID, ok := VanityVoyeurcus.RestrictedGiver()
+	if !ok || giverID != VoyeurcusGiverID {
+		t.Fatalf("voyeurcus restricted giver = %q, %v; want %q, true", giverID, ok, VoyeurcusGiverID)
+	}
+	if _, ok := VanityCarry.RestrictedGiver(); ok {
+		t.Fatal("carry must not be restricted to a giver")
+	}
+}
 func TestLegacyProfitAndAudit(t *testing.T) {
 	if p, c := LegacyProfit(10, 100, 1); p != 10 || c != 0 {
 		t.Fatalf("floor: p=%d c=%d", p, c)

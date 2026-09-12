@@ -8,11 +8,17 @@ import (
 type VanityType string
 
 const (
-	VanityCarry    VanityType = "carry"
-	VanityLeader   VanityType = "leader"
-	VanityStreamer VanityType = "streamer"
-	VanityToxic    VanityType = "toxic"
+	VanityCarry     VanityType = "carry"
+	VanityLeader    VanityType = "leader"
+	VanityStreamer  VanityType = "streamer"
+	VanityToxic     VanityType = "toxic"
+	VanityVoyeurcus VanityType = "voyeurcus"
 )
+
+// VoyeurcusGiverID is the only Discord user allowed to give a voyeurcus
+// token. Hardcoded like the limits below: this is a fixed rule about one
+// specific friend, not something a guild configures.
+const VoyeurcusGiverID = "138032471240343552"
 
 type VanityLimit struct{ Daily, Weekly int }
 
@@ -51,9 +57,20 @@ func (v VanityType) Limit() (VanityLimit, error) {
 		return VanityLimit{Daily: 3}, nil
 	case VanityToxic:
 		return VanityLimit{Daily: 1, Weekly: 3}, nil
+	case VanityVoyeurcus:
+		return VanityLimit{Daily: 1}, nil
 	default:
 		return VanityLimit{}, fmt.Errorf("unknown vanity type %q", v)
 	}
+}
+
+// RestrictedGiver returns the one Discord user ID allowed to give this kind,
+// with ok=false meaning anyone may give it.
+func (v VanityType) RestrictedGiver() (giverID string, ok bool) {
+	if v == VanityVoyeurcus {
+		return VoyeurcusGiverID, true
+	}
+	return "", false
 }
 
 // DefaultResetHour is the UTC hour the economy day turns over when nothing
