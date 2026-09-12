@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/bwmarrin/discordgo"
@@ -52,6 +53,9 @@ func immediateResponse(interaction ports.Interaction) ports.Response {
 		return propModal()
 	}
 	if interaction.Kind == ports.InteractionComponent {
+		if strings.HasPrefix(interaction.CustomID, "ddbm.admin-confirm|") {
+			return ports.Response{Kind: ports.ResponseDeferUpdate}
+		}
 		if action, ok := ParseMarketCustomID(interaction.CustomID); ok && action.Action == "side" {
 			return amountModal(action)
 		}
@@ -121,6 +125,12 @@ func ParseInteraction(event *discordgo.InteractionCreate) (ports.Interaction, er
 		data := i.ApplicationCommandData()
 		interaction.Command = data.Name
 		interaction.Subcommand = flattenCommandOptions(data.Options, interaction.Options)
+		for _, option := range data.Options {
+			if option.Type == discordgo.ApplicationCommandOptionSubCommandGroup {
+				interaction.SubcommandGroup = option.Name
+				break
+			}
+		}
 	case discordgo.InteractionMessageComponent:
 		interaction.Kind = ports.InteractionComponent
 		data := i.MessageComponentData()

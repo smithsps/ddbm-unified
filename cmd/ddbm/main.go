@@ -76,6 +76,7 @@ func run(logger *slog.Logger) error {
 	if cfg.RiotEnabled() {
 		client := riot.New(cfg.RiotAPIKey, cfg.OutboundTimeout)
 		riotAPI = client
+		service.RiotAPI = client
 		riotAdmin = app.AdminRiot{Service: service, API: client}
 		champions := riot.NewChampions(cfg.OutboundTimeout, logger)
 		service.Champions = champions

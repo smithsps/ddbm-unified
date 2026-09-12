@@ -69,6 +69,27 @@ func TestParseInteractionFlattensNestedCommandOptions(t *testing.T) {
 	}
 }
 
+func TestParseInteractionRetainsSubcommandGroup(t *testing.T) {
+	event := &discordgo.InteractionCreate{Interaction: &discordgo.Interaction{
+		ID: "interaction", AppID: "application", GuildID: "guild", ChannelID: "channel", Token: "token",
+		Type: discordgo.InteractionApplicationCommand,
+		Data: discordgo.ApplicationCommandInteractionData{Name: "admin", Options: []*discordgo.ApplicationCommandInteractionDataOption{{
+			Name: "riot", Type: discordgo.ApplicationCommandOptionSubCommandGroup,
+			Options: []*discordgo.ApplicationCommandInteractionDataOption{{
+				Name: "set", Type: discordgo.ApplicationCommandOptionSubCommand,
+				Options: []*discordgo.ApplicationCommandInteractionDataOption{{Name: "riot_id", Type: discordgo.ApplicationCommandOptionString, Value: "Name#TAG"}},
+			}},
+		}}},
+	}}
+	interaction, err := ParseInteraction(event)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if interaction.Command != "admin" || interaction.SubcommandGroup != "riot" || interaction.Subcommand != "set" || interaction.Options["riot_id"] != "Name#TAG" {
+		t.Fatalf("command data = %#v", interaction)
+	}
+}
+
 func TestDispatcherInvokesHandlerOnlyAfterDeferredAcknowledgement(t *testing.T) {
 	called := make(chan ports.Interaction, 1)
 	client := &recordingDiscord{}

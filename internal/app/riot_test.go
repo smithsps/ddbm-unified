@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/smithsps/ddbm-unified/internal/domain"
+	"github.com/smithsps/ddbm-unified/internal/ports"
 	"github.com/smithsps/ddbm-unified/internal/riot"
 	"github.com/smithsps/ddbm-unified/internal/store/sqlite"
 )
@@ -478,5 +479,55 @@ func TestLinkingResolvesTheRiotIDBeforeStoringIt(t *testing.T) {
 	}
 	if accounts, err = store.ListRiotAccounts(ctx, testGuild); err != nil || len(accounts) != 0 {
 		t.Fatalf("account survived unlinking: %d (err=%v)", len(accounts), err)
+	}
+}
+
+func TestAdminCanLinkARiotAccountFromDiscord(t *testing.T) {
+	svc, fake, store, clock := newService(t, "admin")
+	api := newFakeRiot()
+	api.account = riot.Account{PUUID: "puuid-new", GameName: "NewName", TagLine: "NA1"}
+	svc.RiotAPI = api
+	linkAccount(t, store, clock, "member", "puuid-old", "OldName")
+
+	in := command("admin", "admin", "link", map[string]string{
+		"user": "member", "riot_id": "NewName#NA1", "platform": "na1",
+	})
+	in.SubcommandGroup = "riot"
+	handle(t, svc, in)
+	confirmation := fake.lastMessage(t)
+	if len(confirmation.Components) != 2 {
+		t.Fatalf("confirmation = %+v", confirmation)
+	}
+	handle(t, svc, ports.Interaction{GuildID: testGuild, Kind: ports.InteractionComponent, User: ports.User{ID: "admin"}, CustomID: confirmation.Components[0].CustomID})
+	accounts, err := store.ListRiotAccounts(context.Background(), testGuild)
+	foundNew := false
+	for _, account := range accounts {
+		foundNew = foundNew || (account.PUUID == "puuid-new" && account.DiscordUserID == "member")
+	}
+	if err != nil || len(accounts) != 2 || !foundNew {
+		t.Fatalf("accounts = %+v (err=%v), want added account", accounts, err)
+	}
+	if reply := fake.lastReply(t); !strings.Contains(reply, "Linked <@member>") {
+		t.Fatalf("reply = %q", reply)
+	}
+}
+
+func TestOnlyAdminsCanReplaceARiotLinkFromDiscord(t *testing.T) {
+	svc, fake, store, _ := newService(t, "admin")
+	api := newFakeRiot()
+	api.account = riot.Account{PUUID: "puuid-new", GameName: "NewName", TagLine: "NA1"}
+	svc.RiotAPI = api
+
+	in := command("member", "admin", "link", map[string]string{
+		"user": "member", "riot_id": "NewName#NA1", "platform": "NA1",
+	})
+	in.SubcommandGroup = "riot"
+	handle(t, svc, in)
+	accounts, err := store.ListRiotAccounts(context.Background(), testGuild)
+	if err != nil || len(accounts) != 0 {
+		t.Fatalf("accounts = %+v (err=%v), want no change", accounts, err)
+	}
+	if reply := fake.lastReply(t); !strings.Contains(reply, "Only configured admins") {
+		t.Fatalf("reply = %q", reply)
 	}
 }

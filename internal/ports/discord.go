@@ -87,18 +87,19 @@ const (
 // strings deliberately: slash-command numbers, choices, and text inputs can
 // all be validated by application code in one place.
 type Interaction struct {
-	ID            string
-	ApplicationID string
-	Token         string
-	GuildID       string
-	ChannelID     string
-	Kind          InteractionKind
-	User          User
-	Command       string
-	Subcommand    string
-	Options       map[string]string
-	CustomID      string
-	Values        map[string]string
+	ID              string
+	ApplicationID   string
+	Token           string
+	GuildID         string
+	ChannelID       string
+	Kind            InteractionKind
+	User            User
+	Command         string
+	SubcommandGroup string
+	Subcommand      string
+	Options         map[string]string
+	CustomID        string
+	Values          map[string]string
 }
 
 type User struct {
@@ -125,9 +126,10 @@ type MessageWithRef struct {
 }
 
 type Command struct {
-	Name        string
-	Description string
-	Options     []CommandOption
+	Name                     string
+	Description              string
+	DefaultMemberPermissions *int64
+	Options                  []CommandOption
 }
 
 type CommandOption struct {
@@ -142,11 +144,14 @@ type CommandOption struct {
 type OptionKind string
 
 const (
-	OptionSubcommand OptionKind = "subcommand"
-	OptionString     OptionKind = "string"
-	OptionInteger    OptionKind = "integer"
-	OptionUser       OptionKind = "user"
-	OptionBoolean    OptionKind = "boolean"
+	OptionSubcommand      OptionKind = "subcommand"
+	OptionSubcommandGroup OptionKind = "subcommand_group"
+	OptionString          OptionKind = "string"
+	OptionInteger         OptionKind = "integer"
+	OptionUser            OptionKind = "user"
+	OptionChannel         OptionKind = "channel"
+	OptionRole            OptionKind = "role"
+	OptionBoolean         OptionKind = "boolean"
 )
 
 type Choice struct {

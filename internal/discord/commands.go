@@ -1,6 +1,9 @@
 package discord
 
-import "github.com/smithsps/ddbm-unified/internal/ports"
+import (
+	"github.com/bwmarrin/discordgo"
+	"github.com/smithsps/ddbm-unified/internal/ports"
+)
 
 // GuildCommands is the complete, declarative guild-command set. Keeping it
 // data-only makes registration idempotent and lets it be reviewed/tested
@@ -25,6 +28,12 @@ func GuildCommands() []ports.Command {
 		},
 		{Name: "balance", Description: "Show your coin balance"},
 		{Name: "daily", Description: "Claim your daily coins"},
+		{
+			Name:                     "admin",
+			Description:              "Administrative controls",
+			DefaultMemberPermissions: administratorPermissions(),
+			Options:                  adminOptions(),
+		},
 		{
 			Name: "bet", Description: "Create, place, and manage bets",
 			Options: []ports.CommandOption{
@@ -56,6 +65,63 @@ func GuildCommands() []ports.Command {
 			},
 		},
 	}
+}
+
+func adminOptions() []ports.CommandOption {
+	return []ports.CommandOption{
+		{Name: "economy", Description: "Coin adjustments", Kind: ports.OptionSubcommandGroup, Options: []ports.CommandOption{
+			{Name: "adjust", Description: "Adjust a member's balance", Kind: ports.OptionSubcommand, Options: []ports.CommandOption{
+				{Name: "user", Description: "Member to adjust", Kind: ports.OptionUser, Required: true},
+				{Name: "amount", Description: "Positive or negative coins", Kind: ports.OptionInteger, Required: true},
+				{Name: "reason", Description: "Why this adjustment is needed", Kind: ports.OptionString, Required: true},
+			}},
+		}},
+		{Name: "markets", Description: "Market administration", Kind: ports.OptionSubcommandGroup, Options: []ports.CommandOption{
+			{Name: "list", Description: "List recent markets", Kind: ports.OptionSubcommand},
+			{Name: "recover", Description: "Repost a market board", Kind: ports.OptionSubcommand, Options: []ports.CommandOption{
+				{Name: "market", Description: "Market ID", Kind: ports.OptionString, Required: true},
+				{Name: "reason", Description: "Why recovery is needed", Kind: ports.OptionString, Required: true},
+			}},
+		}},
+		{Name: "riot", Description: "League account links", Kind: ports.OptionSubcommandGroup, Options: []ports.CommandOption{
+			{Name: "list", Description: "List tracked League accounts", Kind: ports.OptionSubcommand},
+			{Name: "link", Description: "Add a tracked Riot account", Kind: ports.OptionSubcommand, Options: []ports.CommandOption{
+				{Name: "user", Description: "Member to link", Kind: ports.OptionUser, Required: true},
+				{Name: "riot_id", Description: "Riot ID, for example Name#TAG", Kind: ports.OptionString, Required: true},
+				{Name: "platform", Description: "League platform, for example NA1", Kind: ports.OptionString, Required: true},
+			}},
+			{Name: "watch", Description: "Enable or disable account watching", Kind: ports.OptionSubcommand, Options: []ports.CommandOption{
+				{Name: "puuid", Description: "Account PUUID from /admin riot list", Kind: ports.OptionString, Required: true},
+				{Name: "enabled", Description: "Whether to auto-watch", Kind: ports.OptionBoolean, Required: true},
+			}},
+			{Name: "unlink", Description: "Remove a tracked Riot account", Kind: ports.OptionSubcommand, Options: []ports.CommandOption{{Name: "puuid", Description: "Account PUUID from /admin riot list", Kind: ports.OptionString, Required: true}}},
+		}},
+		{Name: "roles", Description: "Self-service role menus", Kind: ports.OptionSubcommandGroup, Options: []ports.CommandOption{
+			{Name: "list", Description: "List menus or one menu's options", Kind: ports.OptionSubcommand, Options: []ports.CommandOption{{Name: "menu", Description: "Optional menu ID", Kind: ports.OptionString}}},
+			{Name: "create", Description: "Create a role menu", Kind: ports.OptionSubcommand, Options: []ports.CommandOption{
+				{Name: "channel", Description: "Channel to post in", Kind: ports.OptionChannel, Required: true},
+				{Name: "title", Description: "Menu title", Kind: ports.OptionString, Required: true},
+				{Name: "description", Description: "Optional menu description", Kind: ports.OptionString},
+			}},
+			{Name: "add", Description: "Add a role to a menu", Kind: ports.OptionSubcommand, Options: []ports.CommandOption{
+				{Name: "menu", Description: "Menu ID", Kind: ports.OptionString, Required: true},
+				{Name: "role", Description: "Role to add", Kind: ports.OptionRole, Required: true},
+				{Name: "label", Description: "Button label", Kind: ports.OptionString, Required: true},
+				{Name: "emoji", Description: "Optional unicode emoji", Kind: ports.OptionString},
+			}},
+			{Name: "remove", Description: "Remove a role-menu option", Kind: ports.OptionSubcommand, Options: []ports.CommandOption{
+				{Name: "menu", Description: "Menu ID", Kind: ports.OptionString, Required: true},
+				{Name: "option", Description: "Option ID from /admin roles list", Kind: ports.OptionInteger, Required: true},
+			}},
+			{Name: "publish", Description: "Post or refresh a role menu", Kind: ports.OptionSubcommand, Options: []ports.CommandOption{{Name: "menu", Description: "Menu ID", Kind: ports.OptionString, Required: true}}},
+			{Name: "delete", Description: "Delete a role menu", Kind: ports.OptionSubcommand, Options: []ports.CommandOption{{Name: "menu", Description: "Menu ID", Kind: ports.OptionString, Required: true}}},
+		}},
+	}
+}
+
+func administratorPermissions() *int64 {
+	permissions := int64(discordgo.PermissionAdministrator)
+	return &permissions
 }
 
 func tokenChoices() []ports.Choice {

@@ -234,6 +234,58 @@ func (a AdminRiot) LinkAccount(ctx context.Context, discordUserID, riotID, platf
 	return nil
 }
 
+// ReplaceAccount validates the new Riot ID before removing any existing links
+// for the member. A Discord member has one active link when managed through
+// /riot set, while the admin UI may still deliberately track several accounts.
+func (a AdminRiot) ReplaceAccount(ctx context.Context, discordUserID, riotID, platform, actorID string) error {
+	if strings.TrimSpace(discordUserID) == "" {
+		return errors.New("pick a member")
+	}
+	gameName, tagLine, ok := strings.Cut(strings.TrimSpace(riotID), "#")
+	if !ok || strings.TrimSpace(gameName) == "" || strings.TrimSpace(tagLine) == "" {
+		return errors.New("a Riot ID looks like Name#TAG")
+	}
+	platform = strings.ToUpper(strings.TrimSpace(platform))
+	route := riot.RegionalRoute(platform)
+	if route == "" {
+		return fmt.Errorf("%q is not a supported platform", platform)
+	}
+	if a.API == nil {
+		return errors.New("the Riot API is not configured")
+	}
+	account, err := a.API.AccountByRiotID(ctx, gameName, tagLine, route)
+	if err != nil {
+		if errors.Is(err, riot.ErrNotFound) {
+			return errors.New("Riot does not know that Riot ID")
+		}
+		return err
+	}
+	accounts, err := a.Service.Store.ListRiotAccounts(ctx, a.Service.GuildID)
+	if err != nil {
+		return err
+	}
+	for _, existing := range accounts {
+		if existing.DiscordUserID == discordUserID && existing.PUUID != account.PUUID {
+			if err := a.Service.Store.DeleteRiotAccount(ctx, a.Service.GuildID, existing.PUUID); err != nil {
+				return err
+			}
+		}
+	}
+	displayName := account.GameName
+	if name, err := a.Service.Store.DisplayName(ctx, a.Service.GuildID, discordUserID); err == nil && name != "" {
+		displayName = name
+	}
+	if err := a.Service.Store.UpsertRiotAccount(ctx, domain.RiotAccount{
+		GuildID: a.Service.GuildID, DiscordUserID: discordUserID, DisplayName: displayName,
+		PUUID: account.PUUID, GameName: account.GameName, TagLine: account.TagLine,
+		PlatformID: platform, RegionalRoute: route, AutoWatch: true,
+	}, a.Service.now()); err != nil {
+		return err
+	}
+	a.Service.log("admin %s replaced Riot links for member %s with %s (%s)", actorID, discordUserID, account.RiotID(), platform)
+	return nil
+}
+
 func (a AdminRiot) SetAutoWatch(ctx context.Context, puuid string, watch bool, actorID string) error {
 	a.Service.log("admin %s set auto-watch=%v for %s", actorID, watch, puuid)
 	return a.Service.Store.SetRiotAutoWatch(ctx, a.Service.GuildID, puuid, watch, a.Service.now())

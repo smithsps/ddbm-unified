@@ -187,6 +187,16 @@ func (f *fakeDiscord) lastReply(t *testing.T) string {
 	return f.replies[len(f.replies)-1]
 }
 
+func (f *fakeDiscord) lastMessage(t *testing.T) ports.Message {
+	t.Helper()
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.replies) == 0 {
+		t.Fatal("the service did not answer the interaction")
+	}
+	return f.lastResponse
+}
+
 func (f *fakeDiscord) currentBoard() ports.Message {
 	f.mu.Lock()
 	defer f.mu.Unlock()

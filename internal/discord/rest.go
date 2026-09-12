@@ -287,7 +287,11 @@ func discordResponse(response ports.Response) *discordgo.InteractionResponse {
 func discordCommands(commands []ports.Command) []*discordgo.ApplicationCommand {
 	result := make([]*discordgo.ApplicationCommand, 0, len(commands))
 	for _, command := range commands {
-		result = append(result, &discordgo.ApplicationCommand{Name: command.Name, Description: command.Description, Options: discordCommandOptions(command.Options)})
+		result = append(result, &discordgo.ApplicationCommand{
+			Name: command.Name, Description: command.Description,
+			DefaultMemberPermissions: command.DefaultMemberPermissions,
+			Options:                  discordCommandOptions(command.Options),
+		})
 	}
 	return result
 }
@@ -309,12 +313,18 @@ func discordCommandOptions(options []ports.CommandOption) []*discordgo.Applicati
 
 func discordOptionKind(kind ports.OptionKind) discordgo.ApplicationCommandOptionType {
 	switch kind {
+	case ports.OptionSubcommandGroup:
+		return discordgo.ApplicationCommandOptionSubCommandGroup
 	case ports.OptionSubcommand:
 		return discordgo.ApplicationCommandOptionSubCommand
 	case ports.OptionInteger:
 		return discordgo.ApplicationCommandOptionInteger
 	case ports.OptionUser:
 		return discordgo.ApplicationCommandOptionUser
+	case ports.OptionChannel:
+		return discordgo.ApplicationCommandOptionChannel
+	case ports.OptionRole:
+		return discordgo.ApplicationCommandOptionRole
 	case ports.OptionBoolean:
 		return discordgo.ApplicationCommandOptionBoolean
 	default:

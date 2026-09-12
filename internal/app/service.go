@@ -30,8 +30,11 @@ type Service struct {
 	// AlertRoleID is pinged when a market opens and granted to members who opt
 	// in with /bet alerts. RecordRoleIDs maps a betting record to the role that
 	// marks its holder. Both are optional: empty means the feature is inert.
-	AlertRoleID    string
-	RecordRoleIDs  map[string]string
+	AlertRoleID   string
+	RecordRoleIDs map[string]string
+	// RiotAPI validates a Riot ID before the admin-only /admin riot link command
+	// replaces a member's tracked account. It is nil when League integration is disabled.
+	RiotAPI        riot.API
 	Champions      riot.ChampionData
 	ChampionEmojis *ChampionEmojis
 	RoleEmojis     *RoleEmojis
@@ -88,11 +91,33 @@ func (s *Service) handleCommand(ctx context.Context, in ports.Interaction) error
 		return s.daily(ctx, in)
 	case "bet":
 		return s.bet(ctx, in)
+	case "admin":
+		return s.adminCommand(ctx, in)
 	}
 	return s.reply(ctx, in, "Unknown command.")
 }
 
+func (s *Service) adminCommand(ctx context.Context, in ports.Interaction) error {
+	if !s.IsAdmin(in.User.ID) {
+		return s.reply(ctx, in, "Only configured admins can use this command.")
+	}
+	switch in.SubcommandGroup {
+	case "economy":
+		return s.adminEconomy(ctx, in)
+	case "markets":
+		return s.adminMarkets(ctx, in)
+	case "riot":
+		return s.adminRiot(ctx, in)
+	case "roles":
+		return s.adminRoles(ctx, in)
+	}
+	return s.reply(ctx, in, "Unknown admin command.")
+}
+
 func (s *Service) handleComponent(ctx context.Context, in ports.Interaction) error {
+	if handled, err := s.adminConfirmation(ctx, in); handled {
+		return err
+	}
 	if roleAction, ok := discord.ParseRoleMenuCustomID(in.CustomID); ok {
 		return s.roleMenuComponent(ctx, in, roleAction)
 	}

@@ -88,9 +88,16 @@ the distroless container intentionally does not include a shell probe client.
 ## Discord behaviour
 
 With `DISCORD_GATEWAY_ENABLED=true` the process opens the gateway, registers the
-guild command set (`/give`, `/token`, `/balance`, `/daily`, `/bet`) on start,
-and answers interactions. Registration failures are logged and do not stop
-startup: the previously registered commands stay in place.
+guild command set (`/give`, `/token`, `/balance`, `/daily`, `/bet`, `/admin`) on
+start, and answers interactions. Registration failures are logged and do not
+stop startup: the previously registered commands stay in place.
+
+`/admin` is visible only to members with Discord's Administrator permission.
+Its actions are still checked against `ADMIN_USER_IDS`, which remains the
+authoritative authorization allowlist. It manages economy adjustments, market
+recovery, League accounts, and role menus. Destructive actions present an
+ephemeral Confirm/Cancel prompt bound to the initiating admin and expire after
+five minutes; a bot restart cancels pending prompts.
 
 Every interaction is acknowledged before any work runs, so a slow database can
 never blow Discord's three-second deadline. Replies are ephemeral edits of that
