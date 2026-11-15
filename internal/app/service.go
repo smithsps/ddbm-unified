@@ -19,6 +19,9 @@ import (
 // the interaction before a method here runs, so every reply is an edit of that
 // deferred, ephemeral response.
 type Service struct {
+	// Nil Voice or empty BotUserID means voice room creation is inert.
+	Voice           ports.VoiceStates
+	BotUserID       string
 	Store           Store
 	Discord         ports.Discord
 	Clock           ports.Clock
@@ -78,6 +81,8 @@ func (s *Service) HandleDiscordInteraction(ctx context.Context, in ports.Interac
 
 func (s *Service) handleCommand(ctx context.Context, in ports.Interaction) error {
 	switch in.Command {
+	case "room":
+		return s.room(ctx, in)
 	case "give":
 		return s.give(ctx, in)
 	case "token":
@@ -102,6 +107,8 @@ func (s *Service) adminCommand(ctx context.Context, in ports.Interaction) error 
 		return s.reply(ctx, in, "Only configured admins can use this command.")
 	}
 	switch in.SubcommandGroup {
+	case "voice":
+		return s.adminVoice(ctx, in)
 	case "economy":
 		return s.adminEconomy(ctx, in)
 	case "markets":

@@ -47,6 +47,11 @@ type Handler interface {
 // are modelled separately from regular channel messages because Discord treats
 // an interaction's original response as a webhook message.
 type Discord interface {
+	CreateVoiceRoom(ctx context.Context, spec VoiceRoomSpec) (string, error)
+	SetVoiceRoomAccess(ctx context.Context, guildID, channelID string, access VoiceAccess) error
+	AllowVoiceRoomMember(ctx context.Context, channelID, userID string) error
+	MoveGuildMember(ctx context.Context, guildID, userID, channelID string) error
+	DeleteChannel(ctx context.Context, channelID string) error
 	RegisterGuildCommands(context.Context, string, []Command) error
 	Acknowledge(context.Context, Interaction, Response) error
 	EditOriginalResponse(context.Context, Interaction, Message) error
@@ -133,12 +138,13 @@ type Command struct {
 }
 
 type CommandOption struct {
-	Name        string
-	Description string
-	Kind        OptionKind
-	Required    bool
-	Choices     []Choice
-	Options     []CommandOption
+	ChannelKinds []ChannelKind
+	Name         string
+	Description  string
+	Kind         OptionKind
+	Required     bool
+	Choices      []Choice
+	Options      []CommandOption
 }
 
 type OptionKind string
@@ -244,3 +250,27 @@ const (
 	ButtonSuccess   ButtonStyle = "success"
 	ButtonDanger    ButtonStyle = "danger"
 )
+
+type ChannelKind string
+
+const ChannelCategory ChannelKind = "category"
+
+type VoiceAccess string
+
+const (
+	VoiceOpen   VoiceAccess = "open"
+	VoiceLocked VoiceAccess = "locked"
+	VoiceHidden VoiceAccess = "hidden"
+)
+
+type VoiceRoomSpec struct {
+	GuildID, ParentID, Name, OwnerID, BotUserID string
+	UserLimit                                   int
+}
+
+// VoiceStates reads the gateway's voice-state cache. known is false until the
+// guild's snapshot has arrived; callers must not treat unknown as empty.
+type VoiceStates interface {
+	ChannelMemberCount(guildID, channelID string) (count int, known bool)
+	MemberChannel(guildID, userID string) (channelID string, known bool)
+}

@@ -25,6 +25,18 @@ const (
 // fakeDiscord records what the service publishes. It is concurrency-safe
 // because board refreshes are dispatched on their own goroutine.
 type fakeDiscord struct {
+	voiceSpecs  []ports.VoiceRoomSpec
+	voiceAccess []struct {
+		guild, channel string
+		mode           ports.VoiceAccess
+	}
+	voiceInvites                                                    [][2]string
+	voiceMoves                                                      [][3]string
+	voiceDeletes                                                    []string
+	createVoiceErr, accessErr, inviteErr, moveErr, deleteChannelErr error
+	createVoiceHook                                                 func()
+	deleteContextErr                                                error
+
 	mu       sync.Mutex
 	replies  []string
 	board    ports.Message
@@ -531,4 +543,57 @@ func TestFailedBoardRefreshAfterABetIsRepaired(t *testing.T) {
 	if board := fake.currentBoard(); board.V2 == nil || !strings.Contains(board.V2.Lines[0], "120 coins") {
 		t.Fatalf("board after repair shows %#v, want 120 coins", board.V2)
 	}
+}
+
+func (f *fakeDiscord) CreateVoiceRoom(_ context.Context, spec ports.VoiceRoomSpec) (string, error) {
+	f.mu.Lock()
+	f.voiceSpecs = append(f.voiceSpecs, spec)
+	id := "voice-" + strconv.Itoa(len(f.voiceSpecs))
+	hook, err := f.createVoiceHook, f.createVoiceErr
+	f.mu.Unlock()
+	if hook != nil {
+		hook()
+	}
+	return id, err
+}
+func (f *fakeDiscord) SetVoiceRoomAccess(_ context.Context, guild, channel string, mode ports.VoiceAccess) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.voiceAccess = append(f.voiceAccess, struct {
+		guild, channel string
+		mode           ports.VoiceAccess
+	}{guild, channel, mode})
+	return f.accessErr
+}
+func (f *fakeDiscord) AllowVoiceRoomMember(_ context.Context, channel, user string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.voiceInvites = append(f.voiceInvites, [2]string{channel, user})
+	return f.inviteErr
+}
+func (f *fakeDiscord) MoveGuildMember(_ context.Context, guild, user, channel string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.voiceMoves = append(f.voiceMoves, [3]string{guild, user, channel})
+	return f.moveErr
+}
+func (f *fakeDiscord) DeleteChannel(ctx context.Context, channel string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.voiceDeletes = append(f.voiceDeletes, channel)
+	f.deleteContextErr = ctx.Err()
+	return f.deleteChannelErr
+}
+
+type fakeVoiceStates struct {
+	counts   map[string]int
+	channels map[string]string
+	known    bool
+}
+
+func (f *fakeVoiceStates) ChannelMemberCount(_, channel string) (int, bool) {
+	return f.counts[channel], f.known
+}
+func (f *fakeVoiceStates) MemberChannel(_, user string) (string, bool) {
+	return f.channels[user], f.known
 }

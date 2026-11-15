@@ -148,6 +148,7 @@ func (s *Service) Reconcile(ctx context.Context) error {
 	failures = errors.Join(failures, s.reconcileRoleMenus(ctx))
 	failures = errors.Join(failures, s.reconcileAlerts(ctx))
 	failures = errors.Join(failures, s.RecalculateRecords(ctx))
+	failures = errors.Join(failures, s.SweepVoiceRooms(ctx))
 	return failures
 }
 

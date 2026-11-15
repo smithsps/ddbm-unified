@@ -89,6 +89,7 @@ func run(logger *slog.Logger) error {
 		if botUserID, err = openGateway(ctx, session, rest, service, cfg, logger); err != nil {
 			return err
 		}
+		service.BotUserID = botUserID
 		defer session.Close()
 	} else {
 		logger.Warn("Discord gateway is disabled; slash commands will not be served")
@@ -171,9 +172,9 @@ func openGateway(ctx context.Context, session *discordgo.Session, rest *discord.
 			logger.Error("could not acknowledge a Discord interaction", "error", err)
 		}
 	})
-	// Interactions are delivered without a privileged intent; guild events are
-	// all this process needs beyond them.
-	session.Identify.Intents = discordgo.IntentsGuilds
+	// Guild snapshots and voice states need no privileged intents.
+	session.Identify.Intents = discordgo.IntentsGuilds | discordgo.IntentsGuildVoiceStates
+	service.Voice = discord.VoiceStates{State: session.State}
 	if err := session.Open(); err != nil {
 		return "", fmt.Errorf("open Discord gateway: %w", err)
 	}

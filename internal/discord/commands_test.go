@@ -9,7 +9,7 @@ import (
 
 func TestGuildCommandsExposeRequiredSurface(t *testing.T) {
 	commands := GuildCommands()
-	want := map[string]bool{"give": false, "token": false, "balance": false, "daily": false, "admin": false, "bet": false}
+	want := map[string]bool{"give": false, "token": false, "balance": false, "daily": false, "admin": false, "bet": false, "room": false}
 	for _, command := range commands {
 		if _, ok := want[command.Name]; ok {
 			want[command.Name] = true
@@ -40,7 +40,7 @@ func TestGuildCommandsExposeRequiredSurface(t *testing.T) {
 	if admin.DefaultMemberPermissions == nil || *admin.DefaultMemberPermissions != int64(discordgo.PermissionAdministrator) {
 		t.Fatalf("/admin permissions = %v, want Discord Administrator", admin.DefaultMemberPermissions)
 	}
-	for _, group := range []string{"economy", "markets", "riot", "roles"} {
+	for _, group := range []string{"economy", "markets", "riot", "roles", "voice"} {
 		if got := findOption(t, admin.Options, group); got.Kind != ports.OptionSubcommandGroup {
 			t.Fatalf("/admin %s kind = %q, want subcommand group", group, got.Kind)
 		}
@@ -58,7 +58,7 @@ func TestGuildCommandsExposeRequiredSurface(t *testing.T) {
 	if len(registered) != 1 || registered[0].DefaultMemberPermissions == nil || *registered[0].DefaultMemberPermissions != int64(discordgo.PermissionAdministrator) {
 		t.Fatal("Discord registration did not preserve /admin permissions")
 	}
-	if len(registered[0].Options) != 4 {
+	if len(registered[0].Options) != 5 {
 		t.Fatal("Discord registration did not preserve the /admin command groups")
 	}
 	for _, option := range registered[0].Options {

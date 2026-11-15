@@ -15,6 +15,15 @@ import (
 // store satisfies it; keeping it an interface here documents the dependency
 // and keeps the direction of the import honest.
 type Store interface {
+	SetVoiceCategory(ctx context.Context, guildID, categoryID string, at time.Time) error
+	ClearVoiceCategory(ctx context.Context, guildID string) error
+	VoiceCategory(ctx context.Context, guildID string) (string, error)
+	CreateVoiceRoom(ctx context.Context, r domain.VoiceRoom, at time.Time) error
+	VoiceRoomByOwner(ctx context.Context, guildID, ownerID string) (domain.VoiceRoom, error)
+	ListVoiceRooms(ctx context.Context, guildID string) ([]domain.VoiceRoom, error)
+	SetVoiceRoomEmptySweeps(ctx context.Context, channelID string, n int) error
+	DeleteVoiceRoom(ctx context.Context, channelID string) error
+
 	Balance(ctx context.Context, guildID, userID string) (int64, error)
 	Credit(context.Context, domain.CreditRequest) (domain.LedgerEntry, error)
 	ClaimGrant(context.Context, domain.GrantRequest) (domain.LedgerEntry, bool, error)

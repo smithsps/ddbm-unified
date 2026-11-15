@@ -255,3 +255,15 @@ Run it against a copy first, read the report, then run it for real. Because two
 processes sharing one Discord application ID overwrite each other's slash
 commands, the cutover is a hard one: stop the Elixir app before starting the Go
 one.
+
+## Voice rooms
+
+Use `/admin voice category channel:<category>` to enable `/room create`. The bot
+needs Manage Channels, Manage Roles, and Move Members in that category. Room owners
+can change visibility and invite members with `/room visibility` and `/room invite`.
+Locking assumes the category grants access through `@everyone`, rather than a member role.
+
+Empty rooms are deleted after two consecutive reconcile sweeps, tied to
+`RECONCILE_INTERVAL`: they survive at least one full interval after creation or the
+last member leaving. Unknown gateway occupancy is skipped. `/admin voice disable`
+prevents new rooms while existing rooms continue to be cleaned up.

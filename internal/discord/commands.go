@@ -10,6 +10,15 @@ import (
 // without a Discord connection.
 func GuildCommands() []ports.Command {
 	return []ports.Command{
+		{Name: "room", Description: "Create and manage your temporary voice room", Options: []ports.CommandOption{
+			{Name: "create", Description: "Create your voice room", Kind: ports.OptionSubcommand, Options: []ports.CommandOption{
+				{Name: "name", Description: "Room name", Kind: ports.OptionString, Required: true},
+				{Name: "limit", Description: "Member limit from 1 to 99", Kind: ports.OptionInteger},
+				{Name: "visibility", Description: "Who can see and join", Kind: ports.OptionString, Choices: voiceChoices()},
+			}},
+			{Name: "visibility", Description: "Change your room's visibility", Kind: ports.OptionSubcommand, Options: []ports.CommandOption{{Name: "mode", Description: "Who can see and join", Kind: ports.OptionString, Required: true, Choices: voiceChoices()}}},
+			{Name: "invite", Description: "Let a member see and join your room", Kind: ports.OptionSubcommand, Options: []ports.CommandOption{{Name: "user", Description: "Member to invite", Kind: ports.OptionUser, Required: true}}},
+		}},
 		{
 			Name: "give", Description: "Give a vanity token to a member",
 			Options: []ports.CommandOption{
@@ -69,6 +78,10 @@ func GuildCommands() []ports.Command {
 
 func adminOptions() []ports.CommandOption {
 	return []ports.CommandOption{
+		{Name: "voice", Description: "Configure temporary voice rooms", Kind: ports.OptionSubcommandGroup, Options: []ports.CommandOption{
+			{Name: "category", Description: "Choose the category for new voice rooms", Kind: ports.OptionSubcommand, Options: []ports.CommandOption{{Name: "channel", Description: "Rooms category", Kind: ports.OptionChannel, Required: true, ChannelKinds: []ports.ChannelKind{ports.ChannelCategory}}}},
+			{Name: "disable", Description: "Disable new voice rooms", Kind: ports.OptionSubcommand},
+		}},
 		{Name: "economy", Description: "Coin adjustments", Kind: ports.OptionSubcommandGroup, Options: []ports.CommandOption{
 			{Name: "adjust", Description: "Adjust a member's balance", Kind: ports.OptionSubcommand, Options: []ports.CommandOption{
 				{Name: "user", Description: "Member to adjust", Kind: ports.OptionUser, Required: true},
@@ -136,4 +149,8 @@ func tokenChoices() []ports.Choice {
 
 func sideChoices() []ports.Choice {
 	return []ports.Choice{{Name: "First option", Value: "win"}, {Name: "Second option", Value: "lose"}}
+}
+
+func voiceChoices() []ports.Choice {
+	return []ports.Choice{{Name: "Open", Value: "open"}, {Name: "Locked", Value: "locked"}, {Name: "Hidden", Value: "hidden"}}
 }

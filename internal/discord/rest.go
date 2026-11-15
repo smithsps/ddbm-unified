@@ -303,8 +303,15 @@ func discordCommandOptions(options []ports.CommandOption) []*discordgo.Applicati
 		for _, choice := range option.Choices {
 			choices = append(choices, &discordgo.ApplicationCommandOptionChoice{Name: choice.Name, Value: choice.Value})
 		}
+		var channelTypes []discordgo.ChannelType
+		for _, kind := range option.ChannelKinds {
+			if kind == ports.ChannelCategory {
+				channelTypes = append(channelTypes, discordgo.ChannelTypeGuildCategory)
+			}
+		}
 		result = append(result, &discordgo.ApplicationCommandOption{
-			Type: discordOptionKind(option.Kind), Name: option.Name, Description: option.Description,
+			ChannelTypes: channelTypes,
+			Type:         discordOptionKind(option.Kind), Name: option.Name, Description: option.Description,
 			Required: option.Required, Choices: choices, Options: discordCommandOptions(option.Options),
 		})
 	}
@@ -478,6 +485,102 @@ func portMessage(message *discordgo.Message) ports.Message {
 	return result
 }
 
-func stringPtr(value string) *string                                                { return &value }
-func embedPtr(value []*discordgo.MessageEmbed) *[]*discordgo.MessageEmbed           { return &value }
+func stringPtr(value string) *string { return &value }
+
+func embedPtr(value []*discordgo.MessageEmbed) *[]*discordgo.MessageEmbed { return &value }
+
 func componentPtr(value []discordgo.MessageComponent) *[]discordgo.MessageComponent { return &value }
+
+// discordgo v0.29 predates Discord's Set Voice Channel Status permission.
+const permissionSetVoiceChannelStatus int64 = 1 << 48
+
+func (r *REST) CreateVoiceRoom(ctx context.Context, spec ports.VoiceRoomSpec) (string, error) {
+	channel, err := bounded(ctx, r.timeout(), func() (*discordgo.Channel, error) {
+		return r.Session.GuildChannelCreateComplex(spec.GuildID, discordgo.GuildChannelCreateData{Type: discordgo.ChannelTypeGuildVoice, ParentID: spec.ParentID, Name: spec.Name, UserLimit: spec.UserLimit}, discordgo.WithContext(ctx))
+	})
+	if err != nil {
+		return "", discordError(err)
+	}
+	botAllow := int64(discordgo.PermissionViewChannel | discordgo.PermissionVoiceConnect | discordgo.PermissionManageChannels | discordgo.PermissionManageRoles)
+	ownerAllow := int64(discordgo.PermissionViewChannel|discordgo.PermissionVoiceConnect|discordgo.PermissionManageChannels|discordgo.PermissionVoiceMoveMembers) | permissionSetVoiceChannelStatus
+	for _, target := range []struct {
+		id    string
+		allow int64
+	}{{spec.BotUserID, botAllow}, {spec.OwnerID, ownerAllow}} {
+		_, err := bounded(ctx, r.timeout(), func() (struct{}, error) {
+			return struct{}{}, r.Session.ChannelPermissionSet(channel.ID, target.id, discordgo.PermissionOverwriteTypeMember, target.allow, 0, discordgo.WithContext(ctx))
+		})
+		if err != nil {
+			// A request cancellation must not prevent cleanup of a partially configured room.
+			cleanupCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+			_ = r.DeleteChannel(cleanupCtx, channel.ID)
+			cancel()
+			return "", discordError(err)
+		}
+	}
+	return channel.ID, nil
+}
+
+func everyoneOverwrite(allow, deny int64, access ports.VoiceAccess) (int64, int64) {
+	const view = int64(discordgo.PermissionViewChannel)
+	const connect = int64(discordgo.PermissionVoiceConnect)
+	switch access {
+	case ports.VoiceOpen:
+		deny &^= view | connect
+	case ports.VoiceLocked:
+		deny = (deny | connect) &^ view
+	case ports.VoiceHidden:
+		deny |= view | connect
+	}
+	return allow &^ deny, deny
+}
+
+func (r *REST) SetVoiceRoomAccess(ctx context.Context, guildID, channelID string, access ports.VoiceAccess) error {
+	if access != ports.VoiceOpen && access != ports.VoiceLocked && access != ports.VoiceHidden {
+		return fmt.Errorf("invalid voice access %q", access)
+	}
+	channel, err := bounded(ctx, r.timeout(), func() (*discordgo.Channel, error) { return r.Session.Channel(channelID, discordgo.WithContext(ctx)) })
+	if err != nil {
+		return discordError(err)
+	}
+	var allow, deny int64
+	for _, overwrite := range channel.PermissionOverwrites {
+		if overwrite.ID == guildID && overwrite.Type == discordgo.PermissionOverwriteTypeRole {
+			allow, deny = overwrite.Allow, overwrite.Deny
+			break
+		}
+	}
+	allow, deny = everyoneOverwrite(allow, deny, access)
+	_, err = bounded(ctx, r.timeout(), func() (struct{}, error) {
+		if allow == 0 && deny == 0 {
+			return struct{}{}, r.Session.ChannelPermissionDelete(channelID, guildID, discordgo.WithContext(ctx))
+		}
+		return struct{}{}, r.Session.ChannelPermissionSet(channelID, guildID, discordgo.PermissionOverwriteTypeRole, allow, deny, discordgo.WithContext(ctx))
+	})
+	err = discordError(err)
+	if allow == 0 && deny == 0 && errors.Is(err, ports.ErrNotFound) {
+		return nil
+	}
+	return err
+}
+
+func (r *REST) AllowVoiceRoomMember(ctx context.Context, channelID, userID string) error {
+	_, err := bounded(ctx, r.timeout(), func() (struct{}, error) {
+		return struct{}{}, r.Session.ChannelPermissionSet(channelID, userID, discordgo.PermissionOverwriteTypeMember, discordgo.PermissionViewChannel|discordgo.PermissionVoiceConnect, 0, discordgo.WithContext(ctx))
+	})
+	return discordError(err)
+}
+
+func (r *REST) MoveGuildMember(ctx context.Context, guildID, userID, channelID string) error {
+	_, err := bounded(ctx, r.timeout(), func() (struct{}, error) {
+		return struct{}{}, r.Session.GuildMemberMove(guildID, userID, &channelID, discordgo.WithContext(ctx))
+	})
+	return discordError(err)
+}
+
+func (r *REST) DeleteChannel(ctx context.Context, channelID string) error {
+	_, err := bounded(ctx, r.timeout(), func() (*discordgo.Channel, error) {
+		return r.Session.ChannelDelete(channelID, discordgo.WithContext(ctx))
+	})
+	return discordError(err)
+}
