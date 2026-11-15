@@ -172,6 +172,28 @@ func openGateway(ctx context.Context, session *discordgo.Session, rest *discord.
 			logger.Error("could not acknowledge a Discord interaction", "error", err)
 		}
 	})
+	session.AddHandler(func(_ *discordgo.Session, event *discordgo.VoiceStateUpdate) {
+		if event.VoiceState == nil || event.GuildID != cfg.DiscordGuildID || event.ChannelID == "" || (event.Member != nil && event.Member.User != nil && event.Member.User.Bot) {
+			return
+		}
+		displayName := ""
+		if event.Member != nil {
+			displayName = event.Member.Nick
+			if event.Member.User != nil {
+				if displayName == "" {
+					displayName = event.Member.User.GlobalName
+				}
+				if displayName == "" {
+					displayName = event.Member.User.Username
+				}
+			}
+		}
+		handleCtx, cancel := context.WithTimeout(context.Background(), cfg.OutboundTimeout*3)
+		defer cancel()
+		if err := service.HandleVoiceJoin(handleCtx, ports.VoiceJoin{GuildID: event.GuildID, UserID: event.UserID, DisplayName: displayName, ChannelID: event.ChannelID}); err != nil {
+			logger.Error("could not handle voice hub join", "user", event.UserID, "channel", event.ChannelID, "error", err)
+		}
+	})
 	// Guild snapshots and voice states need no privileged intents.
 	session.Identify.Intents = discordgo.IntentsGuilds | discordgo.IntentsGuildVoiceStates
 	service.Voice = discord.VoiceStates{State: session.State}

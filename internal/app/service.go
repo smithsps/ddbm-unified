@@ -19,6 +19,8 @@ import (
 // the interaction before a method here runs, so every reply is an edit of that
 // deferred, ephemeral response.
 type Service struct {
+	// Pick defaults to math/rand/v2.IntN when nil; tests set it for repeatable names.
+	Pick func(n int) int
 	// Nil Voice or empty BotUserID means voice room creation is inert.
 	Voice           ports.VoiceStates
 	BotUserID       string

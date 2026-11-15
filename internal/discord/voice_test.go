@@ -106,3 +106,38 @@ func TestVoiceStatesCountTheMembersInAChannel(t *testing.T) {
 		t.Fatalf("absent channel=%s known=%v", id, known)
 	}
 }
+
+func voiceAdminOption(t *testing.T, sub string) *discordgo.ApplicationCommandOption {
+	t.Helper()
+	for _, command := range discordCommands(GuildCommands()) {
+		if command.Name != "admin" {
+			continue
+		}
+		for _, group := range command.Options {
+			if group.Name != "voice" {
+				continue
+			}
+			for _, option := range group.Options {
+				if option.Name == sub {
+					return option.Options[0]
+				}
+			}
+		}
+	}
+	t.Fatalf("missing voice %s command", sub)
+	return nil
+}
+
+func TestTheHubOptionOnlyAcceptsVoiceChannels(t *testing.T) {
+	option := voiceAdminOption(t, "hub")
+	if option.Name != "channel" || !option.Required || option.Type != discordgo.ApplicationCommandOptionChannel || len(option.ChannelTypes) != 1 || option.ChannelTypes[0] != discordgo.ChannelTypeGuildVoice {
+		t.Fatalf("option = %+v", option)
+	}
+}
+
+func TestTheVoiceNamesToggleIsRegistered(t *testing.T) {
+	option := voiceAdminOption(t, "names")
+	if option.Name != "enabled" || !option.Required || option.Type != discordgo.ApplicationCommandOptionBoolean {
+		t.Fatalf("option = %+v", option)
+	}
+}

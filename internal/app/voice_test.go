@@ -93,9 +93,9 @@ func TestRoomCreateMakesARoomInTheConfiguredCategory(t *testing.T) {
 	}
 }
 
-func TestRoomCreateRejectsABlankOrOverlongName(t *testing.T) {
+func TestRoomCreateRejectsAnOverlongName(t *testing.T) {
 	s, f, _, _ := voiceService(t)
-	for _, name := range []string{"  ", strings.Repeat("x", 101), strings.Repeat("界", 101)} {
+	for _, name := range []string{strings.Repeat("x", 101), strings.Repeat("界", 101)} {
 		createVoice(t, s, map[string]string{"name": name})
 		assertVoiceReply(t, f, "Use a room name between 1 and 100 characters.")
 	}
@@ -279,7 +279,7 @@ func TestDisablingVoiceRoomsStillCleansUpExistingRooms(t *testing.T) {
 	s, f, _, _ := voiceService(t)
 	createVoice(t, s, map[string]string{"name": "Room"})
 	handle(t, s, adminVoiceCommand("disable", nil))
-	assertVoiceReply(t, f, "Voice rooms are disabled. Existing rooms will still be cleaned up.")
+	assertVoiceReply(t, f, "Voice rooms and the hub are disabled. Existing rooms will still be cleaned up.")
 	for range 2 {
 		if err := s.Reconcile(context.Background()); err != nil {
 			t.Fatal(err)
@@ -296,14 +296,14 @@ func TestOnlyAdminsCanSetTheVoiceCategory(t *testing.T) {
 	in.User.ID = "alice"
 	handle(t, s, in)
 	assertVoiceReply(t, f, "Only configured admins can use this command.")
-	if id, err := s.Store.VoiceCategory(context.Background(), testGuild); err != nil || id != "category" {
-		t.Fatalf("category = %s, %v", id, err)
+	if id, err := s.Store.VoiceSettings(context.Background(), testGuild); err != nil || id.CategoryID != "category" {
+		t.Fatalf("category = %v, %v", id, err)
 	}
 	in.User.ID = "boss"
 	handle(t, s, in)
 	assertVoiceReply(t, f, "New voice rooms will be created in <#new-category>.")
-	if id, err := s.Store.VoiceCategory(context.Background(), testGuild); err != nil || id != "new-category" {
-		t.Fatalf("category = %s, %v", id, err)
+	if id, err := s.Store.VoiceSettings(context.Background(), testGuild); err != nil || id.CategoryID != "new-category" {
+		t.Fatalf("category = %v, %v", id, err)
 	}
 }
 
@@ -376,4 +376,227 @@ func TestRoomCreateRejectsUnknownVisibility(t *testing.T) {
 	if len(f.voiceSpecs) != 0 {
 		t.Fatal("created invalid room")
 	}
+}
+
+func hubService(t *testing.T) (*Service, *fakeDiscord, *sqlite.Store, ports.VoiceJoin) {
+	t.Helper()
+	s, f, store, _ := voiceService(t)
+	s.Pick = func(int) int { return 2 }
+	if err := store.SetVoiceHub(context.Background(), testGuild, "hub", s.now()); err != nil {
+		t.Fatal(err)
+	}
+	return s, f, store, ports.VoiceJoin{GuildID: testGuild, UserID: "alice", DisplayName: "Ally", ChannelID: "hub"}
+}
+
+func joinHub(t *testing.T, s *Service, join ports.VoiceJoin) {
+	t.Helper()
+	if err := s.HandleVoiceJoin(context.Background(), join); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestJoiningTheHubCreatesARoomAndMovesYouIn(t *testing.T) {
+	s, f, _, join := hubService(t)
+	joinHub(t, s, join)
+	want := ports.VoiceRoomSpec{GuildID: testGuild, ParentID: "category", Name: domain.RoomNames[2], OwnerID: "alice", BotUserID: "bot"}
+	if len(f.voiceSpecs) != 1 || f.voiceSpecs[0] != want || len(f.voiceAccess) != 0 {
+		t.Fatalf("specs = %+v, access = %+v", f.voiceSpecs, f.voiceAccess)
+	}
+	if len(f.voiceMoves) != 1 || f.voiceMoves[0] != [3]string{testGuild, "alice", storedVoice(t, s).ChannelID} {
+		t.Fatalf("moves = %v", f.voiceMoves)
+	}
+}
+
+func TestJoiningTheHubWithARoomMovesYouBackToIt(t *testing.T) {
+	s, f, _, join := hubService(t)
+	joinHub(t, s, join)
+	joinHub(t, s, join)
+	if len(f.voiceSpecs) != 1 || len(f.voiceMoves) != 2 || f.voiceMoves[0] != f.voiceMoves[1] {
+		t.Fatalf("specs = %v, moves = %v", f.voiceSpecs, f.voiceMoves)
+	}
+}
+
+func TestJoiningAnotherChannelDoesNothing(t *testing.T) {
+	s, f, _, join := hubService(t)
+	join.ChannelID = "other"
+	joinHub(t, s, join)
+	if len(f.voiceSpecs) != 0 || len(f.voiceMoves) != 0 {
+		t.Fatal("acted outside hub")
+	}
+}
+
+func TestTheHubIsInertWithoutSettings(t *testing.T) {
+	s, f, store, join := hubService(t)
+	if err := store.ClearVoiceCategory(context.Background(), testGuild); err != nil {
+		t.Fatal(err)
+	}
+	joinHub(t, s, join)
+	if len(f.voiceSpecs) != 0 || len(f.voiceMoves) != 0 {
+		t.Fatal("acted without settings")
+	}
+}
+
+func TestAFailedHubCreateLeavesNoRoomBehind(t *testing.T) {
+	s, f, store, join := hubService(t)
+	failure := errors.New("insert failed")
+	s.Store = failingVoiceStore{Store: store, err: failure}
+	if err := s.HandleVoiceJoin(context.Background(), join); !errors.Is(err, failure) {
+		t.Fatalf("join: %v", err)
+	}
+	if len(f.voiceDeletes) != 1 || len(f.voiceMoves) != 0 {
+		t.Fatal("failed cleanup or moved member")
+	}
+	if _, err := store.VoiceRoomByOwner(context.Background(), testGuild, "alice"); !errors.Is(err, domain.ErrNotFound) {
+		t.Fatalf("room: %v", err)
+	}
+	s.Store = store
+	joinHub(t, s, join)
+	if len(f.voiceMoves) != 1 {
+		t.Fatal("retry failed")
+	}
+}
+
+func TestSettingTheHubBeforeACategoryIsRejected(t *testing.T) {
+	s, f, store, _ := voiceService(t)
+	if err := store.ClearVoiceCategory(context.Background(), testGuild); err != nil {
+		t.Fatal(err)
+	}
+	handle(t, s, adminVoiceCommand("hub", map[string]string{"channel": "hub"}))
+	assertVoiceReply(t, f, "Set a category with /admin voice category first.")
+}
+
+func TestRoomCreateWithoutANameGetsAGeneratedName(t *testing.T) {
+	for _, name := range []string{"", "  "} {
+		s, f, _, _ := hubService(t)
+		createVoice(t, s, map[string]string{"name": name})
+		if len(f.voiceSpecs) != 1 || f.voiceSpecs[0].Name != domain.RoomNames[2] {
+			t.Fatalf("specs = %v", f.voiceSpecs)
+		}
+	}
+}
+
+func TestWithChampionNamesOffTheHubNamesTheRoomAfterItsOwner(t *testing.T) {
+	s, f, store, join := hubService(t)
+	if err := store.SetVoiceChampionNames(context.Background(), testGuild, false, s.now()); err != nil {
+		t.Fatal(err)
+	}
+	joinHub(t, s, join)
+	if f.voiceSpecs[0].Name != "Ally's room" {
+		t.Fatal(f.voiceSpecs[0].Name)
+	}
+}
+
+func TestWithChampionNamesOffRoomCreateNamesTheRoomAfterItsOwner(t *testing.T) {
+	for _, display := range []string{"Ally", ""} {
+		s, f, store, _ := hubService(t)
+		if err := store.SetVoiceChampionNames(context.Background(), testGuild, false, s.now()); err != nil {
+			t.Fatal(err)
+		}
+		in := command("alice", "room", "create", nil)
+		in.User.DisplayName = display
+		in.User.Username = "Alice"
+		handle(t, s, in)
+		want := "Ally's room"
+		if display == "" {
+			want = "Alice's room"
+		}
+		if f.voiceSpecs[0].Name != want {
+			t.Fatal(f.voiceSpecs[0].Name)
+		}
+	}
+}
+
+func TestAnExplicitNameIsKeptWhateverTheNamesSetting(t *testing.T) {
+	for _, enabled := range []bool{true, false} {
+		s, f, store, _ := hubService(t)
+		if err := store.SetVoiceChampionNames(context.Background(), testGuild, enabled, s.now()); err != nil {
+			t.Fatal(err)
+		}
+		createVoice(t, s, map[string]string{"name": "My room"})
+		if f.voiceSpecs[0].Name != "My room" {
+			t.Fatal(f.voiceSpecs[0].Name)
+		}
+	}
+}
+
+func TestTheHubIsInertWithoutTheGatewayOrBotIdentity(t *testing.T) {
+	for _, missing := range []string{"gateway", "bot", "hub"} {
+		t.Run(missing, func(t *testing.T) {
+			s, f, store, join := hubService(t)
+			switch missing {
+			case "gateway":
+				s.Voice = nil
+			case "bot":
+				s.BotUserID = ""
+			case "hub":
+				if err := store.SetVoiceHub(context.Background(), testGuild, "", s.now()); err != nil {
+					t.Fatal(err)
+				}
+			}
+			joinHub(t, s, join)
+			if len(f.voiceSpecs) != 0 || len(f.voiceMoves) != 0 {
+				t.Fatal("inactive hub acted")
+			}
+		})
+	}
+}
+
+func TestAFailedHubMoveReusesTheRoomOnRetry(t *testing.T) {
+	s, f, _, join := hubService(t)
+	failure := errors.New("move denied")
+	f.moveErr = failure
+	if err := s.HandleVoiceJoin(context.Background(), join); !errors.Is(err, failure) {
+		t.Fatalf("join: %v", err)
+	}
+	storedVoice(t, s)
+	f.moveErr = nil
+	joinHub(t, s, join)
+	if len(f.voiceSpecs) != 1 || len(f.voiceMoves) != 2 {
+		t.Fatalf("specs = %v, moves = %v", f.voiceSpecs, f.voiceMoves)
+	}
+}
+
+func TestAFailedHubChannelCreateCanBeRetried(t *testing.T) {
+	s, f, store, join := hubService(t)
+	failure := errors.New("create denied")
+	f.createVoiceErr = failure
+	if err := s.HandleVoiceJoin(context.Background(), join); !errors.Is(err, failure) {
+		t.Fatalf("join: %v", err)
+	}
+	if _, err := store.VoiceRoomByOwner(context.Background(), testGuild, "alice"); !errors.Is(err, domain.ErrNotFound) {
+		t.Fatalf("room: %v", err)
+	}
+	if len(f.voiceMoves) != 0 {
+		t.Fatal("moved after failed create")
+	}
+	f.createVoiceErr = nil
+	joinHub(t, s, join)
+	storedVoice(t, s)
+}
+
+func TestVoiceHubAndNamesSettingsReplyWithTheirNewBehavior(t *testing.T) {
+	s, f, store, _ := voiceService(t)
+	handle(t, s, adminVoiceCommand("hub", map[string]string{"channel": "hub"}))
+	assertVoiceReply(t, f, "Joining <#hub> now creates a room.")
+	for _, enabled := range []string{"false", "true"} {
+		handle(t, s, adminVoiceCommand("names", map[string]string{"enabled": enabled}))
+		want := "Generated rooms will be named after their owner."
+		if enabled == "true" {
+			want = "Generated rooms will get champion names."
+		}
+		assertVoiceReply(t, f, want)
+		got, err := store.VoiceSettings(context.Background(), testGuild)
+		if err != nil || got.HubChannelID != "hub" || got.ChampionNames != (enabled == "true") {
+			t.Fatalf("settings = %+v, %v", got, err)
+		}
+	}
+}
+
+func TestSettingChampionNamesBeforeACategoryIsRejected(t *testing.T) {
+	s, f, store, _ := voiceService(t)
+	if err := store.ClearVoiceCategory(context.Background(), testGuild); err != nil {
+		t.Fatal(err)
+	}
+	handle(t, s, adminVoiceCommand("names", map[string]string{"enabled": "false"}))
+	assertVoiceReply(t, f, "Set a category with /admin voice category first.")
 }

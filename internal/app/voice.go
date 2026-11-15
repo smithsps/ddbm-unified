@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math/rand/v2"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -60,14 +61,21 @@ func (s *Service) createRoom(ctx context.Context, in ports.Interaction) error {
 	if s.Voice == nil || s.BotUserID == "" {
 		return s.reply(ctx, in, "Voice rooms aren't available right now.")
 	}
-	category, err := s.Store.VoiceCategory(ctx, s.GuildID)
-	if errors.Is(err, domain.ErrNotFound) || (err == nil && category == "") {
+	settings, err := s.Store.VoiceSettings(ctx, s.GuildID)
+	if errors.Is(err, domain.ErrNotFound) || (err == nil && settings.CategoryID == "") {
 		return s.reply(ctx, in, "Voice rooms aren't set up.")
 	}
 	if err != nil {
 		return s.fail(ctx, in, "find the voice category", err)
 	}
 	name := strings.TrimSpace(in.Options["name"])
+	if name == "" {
+		displayName := in.User.DisplayName
+		if displayName == "" {
+			displayName = in.User.Username
+		}
+		name = s.generatedRoomName(settings, displayName)
+	}
 	if n := utf8.RuneCountInString(name); n < 1 || n > 100 {
 		return s.reply(ctx, in, "Use a room name between 1 and 100 characters.")
 	}
@@ -86,34 +94,12 @@ func (s *Service) createRoom(ctx context.Context, in ports.Interaction) error {
 	if !validVoiceAccess(mode) {
 		return s.reply(ctx, in, "Choose open, locked, or hidden.")
 	}
-	existing, err := s.Store.VoiceRoomByOwner(ctx, s.GuildID, in.User.ID)
-	if err == nil {
-		return s.reply(ctx, in, "You already have a room: <#%s>.", existing.ChannelID)
-	}
-	if !errors.Is(err, domain.ErrNotFound) {
-		return s.fail(ctx, in, "find your room", err)
-	}
-	id, err := s.Discord.CreateVoiceRoom(ctx, ports.VoiceRoomSpec{GuildID: s.GuildID, ParentID: category, Name: name, OwnerID: in.User.ID, BotUserID: s.BotUserID, UserLimit: limit})
+	id, existing, operation, err := s.openRoom(ctx, settings, in.User.ID, name, limit)
 	if err != nil {
-		return s.fail(ctx, in, "create your room", err)
+		return s.fail(ctx, in, operation, err)
 	}
-	err = s.Store.CreateVoiceRoom(ctx, domain.VoiceRoom{ChannelID: id, GuildID: s.GuildID, OwnerID: in.User.ID}, s.now())
-	if err != nil {
-		// The failed insert may have exhausted or cancelled the request context.
-		cleanupCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-		deleteErr := s.Discord.DeleteChannel(cleanupCtx, id)
-		cancel()
-		if deleteErr != nil {
-			s.log("orphan voice channel %s after failed insert: %v", id, deleteErr)
-		}
-		if errors.Is(err, domain.ErrConflict) {
-			winner, lookupErr := s.Store.VoiceRoomByOwner(ctx, s.GuildID, in.User.ID)
-			if lookupErr != nil {
-				return s.fail(ctx, in, "find your room", lookupErr)
-			}
-			return s.reply(ctx, in, "You already have a room: <#%s>.", winner.ChannelID)
-		}
-		return s.fail(ctx, in, "save your room", err)
+	if existing {
+		return s.reply(ctx, in, "You already have a room: <#%s>.", id)
 	}
 	if mode != ports.VoiceOpen {
 		if err := s.Discord.SetVoiceRoomAccess(ctx, s.GuildID, id, mode); err != nil {
@@ -143,12 +129,36 @@ func (s *Service) adminVoice(ctx context.Context, in ports.Interaction) error {
 			}
 			return fmt.Sprintf("New voice rooms will be created in <#%s>.", id), nil
 		})
+	case "hub", "names":
+		return s.runAdmin(ctx, in, func(ctx context.Context) (string, error) {
+			var err error
+			var reply string
+			if in.Subcommand == "hub" {
+				id := in.Options["channel"]
+				if id == "" {
+					return "Pick a voice channel.", nil
+				}
+				err = s.Store.SetVoiceHub(ctx, s.GuildID, id, s.now())
+				reply = fmt.Sprintf("Joining <#%s> now creates a room.", id)
+			} else {
+				enabled := in.Options["enabled"] == "true"
+				err = s.Store.SetVoiceChampionNames(ctx, s.GuildID, enabled, s.now())
+				reply = "Generated rooms will be named after their owner."
+				if enabled {
+					reply = "Generated rooms will get champion names."
+				}
+			}
+			if errors.Is(err, domain.ErrNotFound) {
+				return "Set a category with /admin voice category first.", nil
+			}
+			return reply, err
+		})
 	case "disable":
 		return s.runAdmin(ctx, in, func(ctx context.Context) (string, error) {
 			if err := s.Store.ClearVoiceCategory(ctx, s.GuildID); err != nil {
 				return "", err
 			}
-			return "Voice rooms are disabled. Existing rooms will still be cleaned up.", nil
+			return "Voice rooms and the hub are disabled. Existing rooms will still be cleaned up.", nil
 		})
 	}
 	return s.reply(ctx, in, "Unknown voice admin command.")
@@ -187,4 +197,75 @@ func (s *Service) SweepVoiceRooms(ctx context.Context) error {
 		}
 	}
 	return failures
+}
+
+func (s *Service) openRoom(ctx context.Context, settings domain.VoiceSettings, ownerID, name string, limit int) (string, bool, string, error) {
+	existing, err := s.Store.VoiceRoomByOwner(ctx, s.GuildID, ownerID)
+	if err == nil {
+		return existing.ChannelID, true, "", nil
+	}
+	if !errors.Is(err, domain.ErrNotFound) {
+		return "", false, "find your room", err
+	}
+	id, err := s.Discord.CreateVoiceRoom(ctx, ports.VoiceRoomSpec{GuildID: s.GuildID, ParentID: settings.CategoryID, Name: name, OwnerID: ownerID, BotUserID: s.BotUserID, UserLimit: limit})
+	if err != nil {
+		return "", false, "create your room", err
+	}
+	err = s.Store.CreateVoiceRoom(ctx, domain.VoiceRoom{ChannelID: id, GuildID: s.GuildID, OwnerID: ownerID}, s.now())
+	if err != nil {
+		// The failed insert may have exhausted or cancelled the request context.
+		cleanupCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		deleteErr := s.Discord.DeleteChannel(cleanupCtx, id)
+		cancel()
+		if deleteErr != nil {
+			s.log("orphan voice channel %s after failed insert: %v", id, deleteErr)
+		}
+		if errors.Is(err, domain.ErrConflict) {
+			winner, lookupErr := s.Store.VoiceRoomByOwner(ctx, s.GuildID, ownerID)
+			if lookupErr != nil {
+				return "", false, "find your room", lookupErr
+			}
+			return winner.ChannelID, true, "", nil
+		}
+		return "", false, "save your room", err
+	}
+	return id, false, "", nil
+}
+
+func (s *Service) pick(n int) int {
+	if s.Pick != nil {
+		return s.Pick(n)
+	}
+	return rand.IntN(n)
+}
+
+func (s *Service) generatedRoomName(settings domain.VoiceSettings, displayName string) string {
+	if settings.ChampionNames {
+		return domain.RoomName(s.pick)
+	}
+	return domain.OwnerRoomName(displayName)
+}
+
+func (s *Service) HandleVoiceJoin(ctx context.Context, join ports.VoiceJoin) error {
+	if s.Voice == nil || s.BotUserID == "" || join.GuildID != s.GuildID {
+		return nil
+	}
+	settings, err := s.Store.VoiceSettings(ctx, join.GuildID)
+	if errors.Is(err, domain.ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("find voice settings: %w", err)
+	}
+	if settings.CategoryID == "" || settings.HubChannelID == "" || join.ChannelID != settings.HubChannelID {
+		return nil
+	}
+	id, _, operation, err := s.openRoom(ctx, settings, join.UserID, s.generatedRoomName(settings, join.DisplayName), 0)
+	if err != nil {
+		return fmt.Errorf("%s: %w", operation, err)
+	}
+	if err := s.Discord.MoveGuildMember(ctx, join.GuildID, join.UserID, id); err != nil {
+		return fmt.Errorf("move member into room: %w", err)
+	}
+	return nil
 }

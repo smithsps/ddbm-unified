@@ -17,7 +17,9 @@ import (
 type Store interface {
 	SetVoiceCategory(ctx context.Context, guildID, categoryID string, at time.Time) error
 	ClearVoiceCategory(ctx context.Context, guildID string) error
-	VoiceCategory(ctx context.Context, guildID string) (string, error)
+	VoiceSettings(ctx context.Context, guildID string) (domain.VoiceSettings, error)
+	SetVoiceHub(ctx context.Context, guildID, hubChannelID string, at time.Time) error
+	SetVoiceChampionNames(ctx context.Context, guildID string, enabled bool, at time.Time) error
 	CreateVoiceRoom(ctx context.Context, r domain.VoiceRoom, at time.Time) error
 	VoiceRoomByOwner(ctx context.Context, guildID, ownerID string) (domain.VoiceRoom, error)
 	ListVoiceRooms(ctx context.Context, guildID string) ([]domain.VoiceRoom, error)

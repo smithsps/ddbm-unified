@@ -12,7 +12,7 @@ func GuildCommands() []ports.Command {
 	return []ports.Command{
 		{Name: "room", Description: "Create and manage your temporary voice room", Options: []ports.CommandOption{
 			{Name: "create", Description: "Create your voice room", Kind: ports.OptionSubcommand, Options: []ports.CommandOption{
-				{Name: "name", Description: "Room name", Kind: ports.OptionString, Required: true},
+				{Name: "name", Description: "Room name (leave blank for a random one)", Kind: ports.OptionString},
 				{Name: "limit", Description: "Member limit from 1 to 99", Kind: ports.OptionInteger},
 				{Name: "visibility", Description: "Who can see and join", Kind: ports.OptionString, Choices: voiceChoices()},
 			}},
@@ -80,6 +80,8 @@ func adminOptions() []ports.CommandOption {
 	return []ports.CommandOption{
 		{Name: "voice", Description: "Configure temporary voice rooms", Kind: ports.OptionSubcommandGroup, Options: []ports.CommandOption{
 			{Name: "category", Description: "Choose the category for new voice rooms", Kind: ports.OptionSubcommand, Options: []ports.CommandOption{{Name: "channel", Description: "Rooms category", Kind: ports.OptionChannel, Required: true, ChannelKinds: []ports.ChannelKind{ports.ChannelCategory}}}},
+			{Name: "hub", Description: "Choose the channel that creates rooms", Kind: ports.OptionSubcommand, Options: []ports.CommandOption{{Name: "channel", Description: "Hub voice channel", Kind: ports.OptionChannel, Required: true, ChannelKinds: []ports.ChannelKind{ports.ChannelVoice}}}},
+			{Name: "names", Description: "Choose whether rooms get champion names", Kind: ports.OptionSubcommand, Options: []ports.CommandOption{{Name: "enabled", Description: "Use champion names", Kind: ports.OptionBoolean, Required: true}}},
 			{Name: "disable", Description: "Disable new voice rooms", Kind: ports.OptionSubcommand},
 		}},
 		{Name: "economy", Description: "Coin adjustments", Kind: ports.OptionSubcommandGroup, Options: []ports.CommandOption{

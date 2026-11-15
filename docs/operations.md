@@ -263,7 +263,14 @@ needs Manage Channels, Manage Roles, and Move Members in that category. Room own
 can change visibility and invite members with `/room visibility` and `/room invite`.
 Locking assumes the category grants access through `@everyone`, rather than a member role.
 
+Use `/admin voice hub channel:<voice channel>` after setting the category. The bot
+also needs Move Members on the hub. Joining the hub creates an open room and moves
+you in, or returns you to your existing room. Omit `/room create`'s name to generate
+one too. Generated champion names come from `internal/domain/roomnames.go`;
+`/admin voice names enabled:false` switches to owner names (server nickname, global
+display name, then username). Set `enabled:true` to restore champion names.
+
 Empty rooms are deleted after two consecutive reconcile sweeps, tied to
 `RECONCILE_INTERVAL`: they survive at least one full interval after creation or the
 last member leaving. Unknown gateway occupancy is skipped. `/admin voice disable`
-prevents new rooms while existing rooms continue to be cleaned up.
+clears the hub and prevents new rooms while existing rooms continue to be cleaned up.

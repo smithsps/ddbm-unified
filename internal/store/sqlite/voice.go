@@ -24,13 +24,33 @@ func (s *Store) ClearVoiceCategory(ctx context.Context, guildID string) error {
 	})
 }
 
-func (s *Store) VoiceCategory(ctx context.Context, guildID string) (string, error) {
-	var id string
-	err := s.db.QueryRowContext(ctx, "SELECT category_id FROM voice_settings WHERE guild_id=?", guildID).Scan(&id)
+func (s *Store) VoiceSettings(ctx context.Context, guildID string) (domain.VoiceSettings, error) {
+	var settings domain.VoiceSettings
+	err := s.db.QueryRowContext(ctx, "SELECT category_id,hub_channel_id,champion_names FROM voice_settings WHERE guild_id=?", guildID).Scan(&settings.CategoryID, &settings.HubChannelID, &settings.ChampionNames)
 	if errors.Is(err, sql.ErrNoRows) {
-		return "", domain.ErrNotFound
+		return domain.VoiceSettings{}, domain.ErrNotFound
 	}
-	return id, err
+	return settings, err
+}
+
+func (s *Store) SetVoiceHub(ctx context.Context, guildID, hubChannelID string, at time.Time) error {
+	return s.WithImmediateTx(ctx, func(c *sql.Conn) error {
+		res, err := c.ExecContext(ctx, "UPDATE voice_settings SET hub_channel_id=?,updated_at=? WHERE guild_id=?", hubChannelID, now(at), guildID)
+		if err != nil {
+			return err
+		}
+		return requireRow(res)
+	})
+}
+
+func (s *Store) SetVoiceChampionNames(ctx context.Context, guildID string, enabled bool, at time.Time) error {
+	return s.WithImmediateTx(ctx, func(c *sql.Conn) error {
+		res, err := c.ExecContext(ctx, "UPDATE voice_settings SET champion_names=?,updated_at=? WHERE guild_id=?", enabled, now(at), guildID)
+		if err != nil {
+			return err
+		}
+		return requireRow(res)
+	})
 }
 
 func (s *Store) CreateVoiceRoom(ctx context.Context, r domain.VoiceRoom, at time.Time) error {

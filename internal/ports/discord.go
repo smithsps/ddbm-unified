@@ -253,7 +253,14 @@ const (
 
 type ChannelKind string
 
-const ChannelCategory ChannelKind = "category"
+const (
+	ChannelCategory ChannelKind = "category"
+	ChannelVoice    ChannelKind = "voice"
+)
+
+type VoiceJoin struct {
+	GuildID, UserID, DisplayName, ChannelID string
+}
 
 type VoiceAccess string
 

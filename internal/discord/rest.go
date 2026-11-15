@@ -305,8 +305,11 @@ func discordCommandOptions(options []ports.CommandOption) []*discordgo.Applicati
 		}
 		var channelTypes []discordgo.ChannelType
 		for _, kind := range option.ChannelKinds {
-			if kind == ports.ChannelCategory {
+			switch kind {
+			case ports.ChannelCategory:
 				channelTypes = append(channelTypes, discordgo.ChannelTypeGuildCategory)
+			case ports.ChannelVoice:
+				channelTypes = append(channelTypes, discordgo.ChannelTypeGuildVoice)
 			}
 		}
 		result = append(result, &discordgo.ApplicationCommandOption{
