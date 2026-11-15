@@ -111,12 +111,14 @@ board is refused, so a stale or forged custom ID is inert.
 
 Every `RECONCILE_INTERVAL` (and once at startup) the process:
 
-1. locks markets whose betting window has closed, and
-2. republishes every board whose message is missing, whose market has moved on,
+1. locks markets whose betting window has closed,
+2. expires waiting next-game markets, folds finished markets into daily rollups,
+   publishes those rollups, then removes their old boards and alert pings,
+3. republishes every board whose message is missing, whose market has moved on,
    or which a bet marked dirty,
-3. republishes any published role menu that has changed,
-4. grants and revokes the betting alert role, and
-5. recalculates the betting records and moves their roles.
+4. republishes any published role menu that has changed,
+5. grants and revokes the betting alert role, and
+6. recalculates the betting records and moves their roles.
 
 Failed publishes back off (30s doubling to 30m) and are retried by the same
 pass, so a Discord outage repairs itself. A board Discord no longer has is
@@ -143,7 +145,34 @@ because the nonce no longer resolves.
 The role picker on the page comes from Discord. If Discord is unavailable the
 page still works — it falls back to a free-text role ID.
 
+## Betting in the market channel
+
+**Bet Win/Loss** opens a private slip with 25, 50, 100, **All in**, and
+**Custom…** amounts. Presets add to an existing stake on the same side and
+refresh the slip in place. Amounts above your balance are disabled; below 25
+coins the slip offers **🎁 Claim daily**. The payout estimate uses the current
+pools and can change before settlement. You cannot switch sides after betting.
+A game's subjects can bet Win, but cannot bet Loss on their own game, including
+every tracked subject in a shared game. Props without subjects are unaffected.
+
+Resolved and canceled markets fold into one rollup per economy day, with
+additional parts if needed. League entries include both teams. Boards and
+their alert pings are deleted only after the rollup has been posted.
+Boards already finished before this upgrade are left alone.
+
+Locked, live League boards offer **🎲 Bet on <name>'s next game** for each
+subject. There is at most one waiting market per player; further clicks link
+to it. Bets carry over when the player starts an eligible game. When several
+waiting subjects join the same team in a game, the oldest market is used and
+the others are refunded. Skipped queues, late discovery, and opposing tracked
+teams leave waiting markets waiting. A waiting market with no game after
+12 hours is canceled and all stakes are refunded.
+
 ## Betting alerts
+
+Set `BETTING_ALERT_ROLE_ID` to show the **🔔** toggle on every board. Clicking
+it enables alerts until the next economy day; clicking again turns them off.
+Without that setting the button is hidden and alerts are inert.
 
 `/bet alerts on` grants `BETTING_ALERT_ROLE_ID` until the next economy-day
 boundary; `/bet alerts off` gives it straight back. When a market opens and at

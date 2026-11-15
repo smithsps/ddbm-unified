@@ -74,45 +74,111 @@ func (s *Service) createProp(ctx context.Context, in ports.Interaction) error {
 		s.log("market %s created but its board is not posted yet: %v", market.ID, err)
 		return s.reply(ctx, in, "Created market `%s`. Its board will appear shortly.", market.ID)
 	}
-	s.announceMarket(ctx, market.Title)
+	s.announceMarket(ctx, market.ID, "new market: **"+market.Title+"**")
 	return s.reply(ctx, in, "Created market `%s` — the board is in <#%s>.", market.ID, s.MarketChannelID)
 }
 
-func (s *Service) placeBet(ctx context.Context, in ports.Interaction, marketID, side string, amount int64) error {
+func closedBetText(m domain.Market) string {
+	text := fmt.Sprintf("Betting on **%s** closed", m.Title)
+	if !m.LocksAt.IsZero() {
+		text += fmt.Sprintf(" <t:%d:R>", m.LocksAt.Unix())
+	}
+	return text + "."
+}
+
+func (s *Service) subjectCannotLose(ctx context.Context, m domain.Market, user, side string) (bool, error) {
+	if side != domain.SideLose {
+		return false, nil
+	}
+	if m.SubjectID == user {
+		return true, nil
+	}
+	subjects, err := s.Store.RiotMarketSubjects(ctx, m.ID)
+	if err != nil {
+		return false, err
+	}
+	for _, subject := range subjects {
+		if subject.DiscordUserID == user {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func otherSideText(m domain.Market, b domain.MarketBettor) string {
+	label := sideLabel(m, b.Side)
+	return fmt.Sprintf("You're already on **%s** with %d. You can add to %s, but you can't switch sides.", label, b.Stake, label)
+}
+
+func (s *Service) tryBet(ctx context.Context, user, marketID, side string, amount int64, key string) (domain.Bet, string, error) {
+	var empty domain.Bet
 	if marketID == "" || (side != domain.SideWin && side != domain.SideLose) {
-		return s.reply(ctx, in, "Pick a market and a side.")
+		return empty, "Pick a market and a side.", nil
 	}
 	if amount <= 0 {
-		return s.reply(ctx, in, "Bet a positive number of coins.")
+		return empty, "Bet a positive number of coins.", nil
 	}
-	if err := s.ensureWelcome(ctx, in.User.ID); err != nil {
-		return s.fail(ctx, in, "open your account", err)
+	if err := s.ensureWelcome(ctx, user); err != nil {
+		return empty, "", err
 	}
-	bet, err := s.Store.PlaceBet(ctx, domain.PlaceBetRequest{
-		GuildID: s.GuildID, MarketID: marketID, UserID: in.User.ID, Side: side,
-		Amount: amount, RequestKey: "bet:" + in.ID, Now: s.now(),
-	})
+	m, err := s.Store.GetMarket(ctx, s.GuildID, marketID)
+	if errors.Is(err, domain.ErrNotFound) {
+		return empty, "No such market.", nil
+	}
+	if err != nil {
+		return empty, "", err
+	}
+	blocked, err := s.subjectCannotLose(ctx, m, user, side)
+	if err != nil {
+		return empty, "", err
+	}
+	if blocked {
+		return empty, "You can't bet Loss on your own game.", nil
+	}
+	bet, err := s.Store.PlaceBet(ctx, domain.PlaceBetRequest{GuildID: s.GuildID, MarketID: marketID, UserID: user, Side: side, Amount: amount, RequestKey: key, Now: s.now()})
 	switch {
-	case errors.Is(err, domain.ErrNotFound):
-		return s.reply(ctx, in, "No such market.")
+	case errors.Is(err, domain.ErrMarketClosed):
+		return empty, closedBetText(m), nil
+	case errors.Is(err, domain.ErrSideTaken):
+		bettors, e := s.Store.MarketBettors(ctx, marketID)
+		if e != nil {
+			return empty, "", e
+		}
+		for _, b := range bettors {
+			if b.UserID == user {
+				return empty, otherSideText(m, b), nil
+			}
+		}
 	case errors.Is(err, domain.ErrInsufficientFunds):
-		return s.reply(ctx, in, "You do not have enough coins for that.")
-	case errors.Is(err, domain.ErrConflict):
-		return s.reply(ctx, in, "Betting is closed, or you are already on the other side.")
-	case err != nil:
-		return s.fail(ctx, in, "place your bet", err)
+		balance, e := s.Store.Balance(ctx, s.GuildID, user)
+		return empty, fmt.Sprintf("You have **%d** coins. Pick a smaller amount, or use All in.", balance), e
 	}
-	// A bet leaves the market's revision alone, so the board is marked dirty
-	// explicitly: if this refresh fails, reconciliation still repairs it.
+	if err != nil {
+		return empty, "", err
+	}
 	if err := s.Store.TouchProjection(ctx, marketID, s.now()); err != nil {
-		s.log("could not mark the board for market %s dirty: %v", marketID, err)
+		s.log("mark board dirty: %v", err)
 	}
 	s.projectInBackground(marketID)
-	market, err := s.Store.GetMarket(ctx, s.GuildID, marketID)
-	if err != nil {
-		return s.reply(ctx, in, "Bet placed. Your stake is **%d** coins.", bet.Stake)
+	return bet, "", nil
+}
+
+func (s *Service) placeBet(ctx context.Context, in ports.Interaction, marketID, side string, amount int64) error {
+	if in.Kind == ports.InteractionModal {
+		return s.betAndShowSlip(ctx, in, marketID, side, amount)
 	}
-	return s.reply(ctx, in, "Bet placed on **%s**. Your stake is **%d** coins.", sideLabel(market, side), bet.Stake)
+	bet, text, err := s.tryBet(ctx, in.User.ID, marketID, side, amount, "bet:"+in.ID)
+	if err != nil {
+		return s.fail(ctx, in, "place your bet", err)
+	}
+	if text != "" {
+		return s.reply(ctx, in, "%s", text)
+	}
+	m, err := s.Store.GetMarket(ctx, s.GuildID, marketID)
+	if err != nil {
+		return err
+	}
+	return s.reply(ctx, in, "Bet placed on **%s**. Your stake is **%d** coins.", sideLabel(m, side), bet.Stake)
 }
 
 func (s *Service) lockMarket(ctx context.Context, in ports.Interaction, marketID string) error {

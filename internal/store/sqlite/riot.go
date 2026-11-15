@@ -118,23 +118,8 @@ func (s *Store) CreateRiotMarket(ctx context.Context, r domain.CreateMarketReque
 		if err = insertMarket(ctx, c, r); err != nil {
 			return err
 		}
-		if _, err = c.ExecContext(ctx, `
-INSERT INTO riot_markets(market_id,game_id,match_id,platform_id,regional_route,subject_puuid,state,game_started_at,next_poll_at,created_at,updated_at)
-VALUES(?,?,?,?,?,?,?,?,?,?,?)`,
-			r.Market.ID, riot.GameID, riot.MatchID, riot.PlatformID, riot.RegionalRoute, riot.SubjectPUUID,
-			domain.RiotWatching, nullTime(riot.GameStartedAt), nullTime(riot.NextPollAt), now(r.Now), now(r.Now)); err != nil {
+		if err := insertRiotMarket(ctx, c, r.Market.ID, riot, subjects, participants, r.Now); err != nil {
 			return err
-		}
-		for _, subject := range subjects {
-			if _, err = c.ExecContext(ctx, "INSERT INTO riot_market_subjects(market_id,puuid,discord_user_id,display_name,platform_id,team_id,champion_id) VALUES(?,?,?,?,?,?,?)",
-				r.Market.ID, subject.PUUID, subject.DiscordUserID, subject.DisplayName, subject.PlatformID, subject.TeamID, subject.ChampionID); err != nil {
-				return err
-			}
-		}
-		for _, participant := range participants {
-			if _, err = c.ExecContext(ctx, "INSERT INTO riot_market_participants(market_id,champion_id,team_id,spell1_id,spell2_id) VALUES(?,?,?,?,?)", r.Market.ID, participant.ChampionID, participant.TeamID, participant.Spell1ID, participant.Spell2ID); err != nil {
-				return err
-			}
 		}
 		return eventReceipt(ctx, c, r.Market.ID, 1, r.ActorID, "created", "league", r.RequestKey, r.Now)
 	})
@@ -244,4 +229,27 @@ func (s *Store) AdvanceRiotMarket(ctx context.Context, marketID, state string, a
 	}
 	_, err := s.db.ExecContext(ctx, "UPDATE riot_markets SET state=?,next_poll_at=?,game_ended_at=coalesce(game_ended_at,?),updated_at=? WHERE market_id=?", state, nullTime(next), ended, now(at), marketID)
 	return err
+}
+
+func insertRiotMarket(ctx context.Context, c *sql.Conn, marketID string, riot domain.RiotMarket, subjects []domain.RiotSubject, participants []domain.RiotParticipant, at time.Time) error {
+	if _, err := c.ExecContext(ctx, `
+INSERT INTO riot_markets(market_id,game_id,match_id,platform_id,regional_route,subject_puuid,state,game_started_at,next_poll_at,created_at,updated_at)
+VALUES(?,?,?,?,?,?,?,?,?,?,?)`,
+		marketID, riot.GameID, riot.MatchID, riot.PlatformID, riot.RegionalRoute, riot.SubjectPUUID,
+		domain.RiotWatching, nullTime(riot.GameStartedAt), nullTime(riot.NextPollAt), now(at), now(at)); err != nil {
+		return err
+	}
+	for _, subject := range subjects {
+		if _, err := c.ExecContext(ctx, "INSERT INTO riot_market_subjects(market_id,puuid,discord_user_id,display_name,platform_id,team_id,champion_id) VALUES(?,?,?,?,?,?,?)",
+			marketID, subject.PUUID, subject.DiscordUserID, subject.DisplayName, subject.PlatformID, subject.TeamID, subject.ChampionID); err != nil {
+			return err
+		}
+	}
+	for _, participant := range participants {
+		if _, err := c.ExecContext(ctx, "INSERT INTO riot_market_participants(market_id,champion_id,team_id,spell1_id,spell2_id) VALUES(?,?,?,?,?)", marketID, participant.ChampionID, participant.TeamID, participant.Spell1ID, participant.Spell2ID); err != nil {
+			return err
+		}
+	}
+
+	return nil
 }

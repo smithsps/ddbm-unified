@@ -3,7 +3,6 @@ package app
 import (
 	"context"
 	"errors"
-	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -373,7 +372,7 @@ func TestRemakeRefundsEveryStake(t *testing.T) {
 	}
 }
 
-func TestAMissingResultIsHandedToAHumanAfterTheTimeout(t *testing.T) {
+func TestAbandonedMarketShowsStatusOnItsBoardInsteadOfAnnouncing(t *testing.T) {
 	poller, api, fake, store, clock := newPoller(t)
 	ctx := context.Background()
 	marketID := openLiveMarket(t, poller, api, store, clock)
@@ -402,10 +401,13 @@ func TestAMissingResultIsHandedToAHumanAfterTheTimeout(t *testing.T) {
 	if got, _ := store.Balance(ctx, testGuild, "backer"); got != 900 {
 		t.Fatalf("stake was moved without a result: balance = %d", got)
 	}
+	if err := poller.Service.Reconcile(ctx); err != nil {
+		t.Fatal(err)
+	}
 	fake.mu.Lock()
 	defer fake.mu.Unlock()
-	if !slices.ContainsFunc(fake.notices, func(n string) bool { return strings.Contains(n, "/bet resolve") }) {
-		t.Fatalf("no notice asked anyone to settle it: %q", fake.notices)
+	if len(fake.notices) != 0 || !strings.Contains(fake.board.V2.Header, "Riot never reported a result.") {
+		t.Fatalf("board=%+v notices=%v", fake.board, fake.notices)
 	}
 }
 

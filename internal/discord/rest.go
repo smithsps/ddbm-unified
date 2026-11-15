@@ -416,11 +416,31 @@ func discordComponents(components []ports.Component) []discordgo.MessageComponen
 			if component.Emoji != "" {
 				button.Emoji = &discordgo.ComponentEmoji{Name: component.Emoji}
 			}
-			buttons = append(buttons, button)
+			if button.Label == "" {
+				buttons = append(buttons, emojiOnlyButton{button})
+			} else {
+				buttons = append(buttons, button)
+			}
 		}
 		rows = append(rows, discordgo.ActionsRow{Components: buttons})
 	}
 	return rows
+}
+
+// discordgo serializes an empty button label; Discord expects it omitted for emoji-only buttons.
+type emojiOnlyButton struct{ discordgo.Button }
+
+func (b emojiOnlyButton) MarshalJSON() ([]byte, error) {
+	raw, err := json.Marshal(b.Button)
+	if err != nil {
+		return nil, err
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		return nil, err
+	}
+	delete(fields, "label")
+	return json.Marshal(fields)
 }
 
 func discordComponentsV2(v2 *ports.ComponentsV2, buttons []ports.Component) []discordgo.MessageComponent {

@@ -39,7 +39,7 @@ func insertMarket(ctx context.Context, c *sql.Conn, r domain.CreateMarketRequest
 func (s *Store) GetMarket(ctx context.Context, guildID, id string) (m domain.Market, err error) {
 	var created, locked, resolved, confirmed string
 	var state string
-	err = s.db.QueryRowContext(ctx, "SELECT id,guild_id,title,creator_id,win_label,lose_label,state,coalesce(winning_side,''),revision,created_at,coalesce(locks_at,''),coalesce(resolved_at,''),coalesce(confirmed_at,'') FROM markets WHERE guild_id=? AND id=?", guildID, id).Scan(&m.ID, &m.GuildID, &m.Title, &m.CreatedBy, &m.WinLabel, &m.LoseLabel, &state, &m.WinningSide, &m.Revision, &created, &locked, &resolved, &confirmed)
+	err = s.db.QueryRowContext(ctx, "SELECT id,guild_id,title,creator_id,win_label,lose_label,state,coalesce(winning_side,''),revision,created_at,coalesce(locks_at,''),coalesce(resolved_at,''),coalesce(confirmed_at,''),coalesce(subject_id,'') FROM markets WHERE guild_id=? AND id=?", guildID, id).Scan(&m.ID, &m.GuildID, &m.Title, &m.CreatedBy, &m.WinLabel, &m.LoseLabel, &state, &m.WinningSide, &m.Revision, &created, &locked, &resolved, &confirmed, &m.SubjectID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return m, domain.ErrNotFound
 	}
@@ -88,11 +88,11 @@ func (s *Store) PlaceBet(ctx context.Context, r domain.PlaceBetRequest) (out dom
 			return e
 		}
 		if state != string(domain.MarketOpen) || (!parseTime(locks).IsZero() && !r.Now.Before(parseTime(locks))) {
-			return domain.ErrConflict
+			return domain.ErrMarketClosed
 		}
 		e = c.QueryRowContext(ctx, "SELECT side,stake FROM bets WHERE market_id=? AND user_id=?", r.MarketID, r.UserID).Scan(&side, &stake)
 		if e == nil && side != r.Side {
-			return domain.ErrConflict
+			return domain.ErrSideTaken
 		}
 		if e != nil && !errors.Is(e, sql.ErrNoRows) {
 			return e
@@ -347,6 +347,18 @@ func (s *Store) CancelMarket(ctx context.Context, r domain.CancelMarketRequest) 
 		} else if yes {
 			return nil
 		}
+		if r.NextGameState != "" {
+			if r.NextGameState != domain.NextGameExpired && r.NextGameState != domain.NextGameCanceled {
+				return errors.New("invalid next-game cancellation state")
+			}
+			var state string
+			if err := c.QueryRowContext(ctx, "SELECT state FROM next_game_markets WHERE market_id=?", r.MarketID).Scan(&state); err != nil {
+				return err
+			}
+			if state != domain.NextGameWaiting {
+				return domain.ErrConflict
+			}
+		}
 		var rev int
 		e := c.QueryRowContext(ctx, "SELECT revision FROM markets WHERE id=? AND guild_id=? AND state IN ('open','locked','pending_confirmation')", r.MarketID, r.GuildID).Scan(&rev)
 		if errors.Is(e, sql.ErrNoRows) {
@@ -393,6 +405,13 @@ func (s *Store) CancelMarket(ctx context.Context, r domain.CancelMarketRequest) 
 		if _, e = c.ExecContext(ctx, "UPDATE markets SET state=?,revision=? WHERE id=?", domain.MarketCanceled, rev, r.MarketID); e != nil {
 			return e
 		}
+		state := r.NextGameState
+		if state == "" {
+			state = domain.NextGameCanceled
+		}
+		if _, e = c.ExecContext(ctx, "UPDATE next_game_markets SET state=?,updated_at=? WHERE market_id=? AND state='waiting'", state, now(r.Now), r.MarketID); e != nil {
+			return e
+		}
 		return eventReceipt(ctx, c, r.MarketID, rev, r.ActorID, "canceled", "", r.RequestKey, r.Now)
 	})
 }
@@ -405,7 +424,7 @@ func (s *Store) MarketTotals(ctx context.Context, marketID string) (win, lose in
 SELECT coalesce(sum(CASE WHEN side='win' THEN stake ELSE 0 END),0),
        coalesce(sum(CASE WHEN side='lose' THEN stake ELSE 0 END),0),
        count(*)
-FROM bets WHERE market_id=? AND status IN ('escrowed','won','lost')`, marketID).Scan(&win, &lose, &bettors)
+FROM bets WHERE market_id=? AND status IN ('escrowed','won','lost','refunded')`, marketID).Scan(&win, &lose, &bettors)
 	return win, lose, bettors, err
 }
 
@@ -478,4 +497,14 @@ func (s *Store) MarketSummaries(ctx context.Context, guildID string, limit int) 
 		out = append(out, x)
 	}
 	return out, rows.Err()
+}
+
+// BetRequestAmount recovers the original debit so replaying All in never uses a changed balance.
+func (s *Store) BetRequestAmount(ctx context.Context, key string) (int64, bool, error) {
+	var amount int64
+	err := s.db.QueryRowContext(ctx, "SELECT -amount FROM coin_ledger WHERE request_key=?", key+":escrow").Scan(&amount)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, false, nil
+	}
+	return amount, err == nil, err
 }

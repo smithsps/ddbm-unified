@@ -2,6 +2,8 @@ package app
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"strings"
@@ -27,34 +29,70 @@ func (s *Service) alerts(ctx context.Context, in ports.Interaction) error {
 	if s.AlertRoleID == "" {
 		return s.reply(ctx, in, "Betting alerts are not configured on this server.")
 	}
-	now := s.now()
-	switch strings.ToLower(in.Options["state"]) {
-	case "off":
-		removed, err := s.Store.DisableBettingAlert(ctx, s.GuildID, in.User.ID)
-		if err != nil {
-			return s.fail(ctx, in, "turn off betting alerts", err)
-		}
-		if !removed {
-			return s.reply(ctx, in, "You were not signed up for betting alerts.")
-		}
-		if err := s.Discord.RemoveGuildMemberRole(ctx, s.GuildID, in.User.ID, s.AlertRoleID); err != nil {
-			s.log("could not remove alert role from %s: %v", in.User.ID, err)
-		}
-		return s.reply(ctx, in, "Betting alerts off.")
-	default:
-		expires := s.alertExpiry(now)
-		if err := s.Store.EnableBettingAlert(ctx, s.GuildID, in.User.ID, expires, now); err != nil {
-			return s.fail(ctx, in, "turn on betting alerts", err)
-		}
-		if err := s.Discord.AddGuildMemberRole(ctx, s.GuildID, in.User.ID, s.AlertRoleID); err != nil {
-			s.log("could not grant alert role to %s: %v", in.User.ID, err)
-			return s.reply(ctx, in, "Betting alerts on until %s — the role will follow shortly.", expires.UTC().Format(time.RFC822))
-		}
-		if err := s.Store.MarkAlertRoleApplied(ctx, s.GuildID, in.User.ID, true, now); err != nil {
-			s.log("could not record alert role for %s: %v", in.User.ID, err)
-		}
-		return s.reply(ctx, in, "Betting alerts on until %s.", expires.UTC().Format(time.RFC822))
+	if strings.ToLower(in.Options["state"]) == "off" {
+		return s.alertsOff(ctx, in)
 	}
+	return s.alertsOn(ctx, in)
+}
+
+func (s *Service) alertsOn(ctx context.Context, in ports.Interaction) error {
+	if s.AlertRoleID == "" {
+		return s.reply(ctx, in, "Betting alerts are not configured on this server.")
+	}
+	now := s.now()
+	expires := s.alertExpiry(now)
+	if err := s.Store.EnableBettingAlert(ctx, s.GuildID, in.User.ID, expires, now); err != nil {
+		return err
+	}
+	if err := s.Discord.AddGuildMemberRole(ctx, s.GuildID, in.User.ID, s.AlertRoleID); err != nil {
+		s.log("could not grant alert role to %s: %v", in.User.ID, err)
+	} else if err := s.Store.MarkAlertRoleApplied(ctx, s.GuildID, in.User.ID, true, now); err != nil {
+		return err
+	}
+	return s.reply(ctx, in, "🔔 You'll be pinged when a market opens, until the new day starts <t:%d:t>. Click again to turn it off.", expires.Unix())
+}
+
+func (s *Service) alertsOff(ctx context.Context, in ports.Interaction) error {
+	if s.AlertRoleID == "" {
+		return s.reply(ctx, in, "Betting alerts are not configured on this server.")
+	}
+	active, err := s.Store.ActiveAlerts(ctx, s.GuildID, s.now())
+	if err != nil {
+		return err
+	}
+	subscribed := false
+	for _, alert := range active {
+		if alert.UserID == in.User.ID {
+			subscribed = true
+			break
+		}
+	}
+	if !subscribed {
+		return s.reply(ctx, in, "You were not signed up for betting alerts.")
+	}
+	// Expiring first stops new pings while retaining role state until Discord confirms removal.
+	if err := s.Store.EnableBettingAlert(ctx, s.GuildID, in.User.ID, s.now(), s.now()); err != nil {
+		return err
+	}
+	if err := s.Discord.RemoveGuildMemberRole(ctx, s.GuildID, in.User.ID, s.AlertRoleID); err != nil && !errors.Is(err, ports.ErrNotFound) {
+		s.log("could not remove alert role: %v", err)
+	} else if _, err := s.Store.DisableBettingAlert(ctx, s.GuildID, in.User.ID); err != nil {
+		return err
+	}
+	return s.reply(ctx, in, "🔕 Alerts off. You won't be pinged for new markets today.")
+}
+
+func (s *Service) toggleAlerts(ctx context.Context, in ports.Interaction) error {
+	active, err := s.Store.ActiveAlerts(ctx, s.GuildID, s.now())
+	if err != nil {
+		return err
+	}
+	for _, a := range active {
+		if a.UserID == in.User.ID {
+			return s.alertsOff(ctx, in)
+		}
+	}
+	return s.alertsOn(ctx, in)
 }
 
 // reconcileAlerts grants the role to anyone still missing it and takes it back
@@ -103,7 +141,7 @@ func (s *Service) reconcileAlerts(ctx context.Context) error {
 // announceMarket pings the alert role once, when a market's board is first
 // posted. It is deliberately a separate message: the board is edited many
 // times, and an edit must never re-notify anyone.
-func (s *Service) announceMarket(ctx context.Context, title string) {
+func (s *Service) announceMarket(ctx context.Context, marketID, content string) {
 	if s.AlertRoleID == "" || s.MarketChannelID == "" {
 		return
 	}
@@ -111,8 +149,13 @@ func (s *Service) announceMarket(ctx context.Context, title string) {
 	if err != nil || len(subscribed) == 0 {
 		return
 	}
-	content := fmt.Sprintf("<@&%s> new market: **%s**", s.AlertRoleID, title)
-	if _, err := s.Discord.CreateMessage(ctx, s.MarketChannelID, ports.Message{Content: content}); err != nil {
-		s.log("could not announce market %q: %v", title, err)
+	content = fmt.Sprintf("<@&%s> %s", s.AlertRoleID, content)
+	digest := sha256.Sum256([]byte(marketID + "\n" + content))
+	ref, err := s.Discord.CreateMessage(ctx, s.MarketChannelID, ports.Message{Content: content, Nonce: hex.EncodeToString(digest[:12])})
+	if err == nil {
+		err = s.Store.RecordMarketPing(ctx, marketID, ref.ChannelID, ref.MessageID, s.now())
+	}
+	if err != nil {
+		s.log("could not announce market %q: %v", marketID, err)
 	}
 }

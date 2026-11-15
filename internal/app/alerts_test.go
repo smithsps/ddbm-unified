@@ -108,7 +108,7 @@ func TestAnExpiredSubscriptionLosesTheRoleAndTheRow(t *testing.T) {
 func TestAMarketAnnouncementPingsOnlyWhenSomeoneIsSubscribed(t *testing.T) {
 	svc, fake, _, _ := newSocialService(t)
 	ctx := context.Background()
-	svc.announceMarket(ctx, "Nobody is listening")
+	svc.announceMarket(ctx, "unused", "new market: **Nobody is listening**")
 	fake.mu.Lock()
 	quiet := len(fake.notices)
 	fake.mu.Unlock()
@@ -116,10 +116,28 @@ func TestAMarketAnnouncementPingsOnlyWhenSomeoneIsSubscribed(t *testing.T) {
 		t.Fatalf("announced to nobody: %d notice(s)", quiet)
 	}
 	handle(t, svc, command("alice", "bet", "alerts", map[string]string{"state": "on"}))
-	svc.announceMarket(ctx, "Will it rain?")
+	id := gambleMarket(t, svc, "")
+	svc.announceMarket(ctx, id, "new market: **Will it rain?**")
 	fake.mu.Lock()
 	defer fake.mu.Unlock()
 	if len(fake.notices) != 1 || !strings.Contains(fake.notices[0], "<@&"+alertRole+">") {
 		t.Fatalf("notices = %q, want one role ping", fake.notices)
+	}
+}
+
+func TestFailedAlertOptOutIsRetriedByReconciliation(t *testing.T) {
+	s, f, _, _ := newSocialService(t)
+	handle(t, s, command("alice", "bet", "alerts", map[string]string{"state": "on"}))
+	f.roleErr = errors.New("Discord unavailable")
+	handle(t, s, command("alice", "bet", "alerts", map[string]string{"state": "off"}))
+	if !f.hasRole("alice", alertRole) {
+		t.Fatal("fake should retain role on failure")
+	}
+	f.roleErr = nil
+	if err := s.reconcileAlerts(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if f.hasRole("alice", alertRole) {
+		t.Fatal("opt-out was not repaired")
 	}
 }

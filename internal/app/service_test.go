@@ -37,13 +37,15 @@ type fakeDiscord struct {
 	createVoiceHook                                                 func()
 	deleteContextErr                                                error
 
-	mu       sync.Mutex
-	replies  []string
-	board    ports.Message
-	boardRef ports.MessageRef
-	created  int
-	failEdit int
-	members  map[string]bool
+	mu         sync.Mutex
+	replies    []string
+	board      ports.Message
+	boardRef   ports.MessageRef
+	created    int
+	failCreate int
+	deleted    []ports.MessageRef
+	failEdit   int
+	members    map[string]bool
 
 	// messages keeps every message the service posts, keyed by ID, so tests
 	// that involve more than one board (a market and a role menu) can tell
@@ -75,6 +77,10 @@ func (f *fakeDiscord) EditOriginalResponse(_ context.Context, _ ports.Interactio
 func (f *fakeDiscord) CreateMessage(_ context.Context, channelID string, m ports.Message) (ports.MessageRef, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.failCreate > 0 {
+		f.failCreate--
+		return ports.MessageRef{}, errors.New("create failed")
+	}
 	f.created++
 	ref := ports.MessageRef{ChannelID: channelID, MessageID: "message-" + strconv.Itoa(f.created)}
 	if f.messages == nil {
@@ -111,7 +117,13 @@ func (f *fakeDiscord) GetMessage(context.Context, ports.MessageRef) (ports.Messa
 	defer f.mu.Unlock()
 	return f.board, nil
 }
-func (f *fakeDiscord) DeleteMessage(context.Context, ports.MessageRef) error { return nil }
+func (f *fakeDiscord) DeleteMessage(_ context.Context, ref ports.MessageRef) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.deleted = append(f.deleted, ref)
+	delete(f.messages, ref.MessageID)
+	return nil
+}
 func (f *fakeDiscord) GetGuildMember(_ context.Context, guildID, userID string) (ports.GuildMember, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -248,6 +260,7 @@ func newService(t *testing.T, admins ...string) (*Service, *fakeDiscord, *sqlite
 		Store: store, Discord: fake, Clock: clock, GuildID: testGuild,
 		MarketChannelID: testChannel, Admins: adminSet,
 	}
+	t.Cleanup(svc.projectionWork.Wait)
 	return svc, fake, store, clock
 }
 

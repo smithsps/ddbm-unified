@@ -113,7 +113,11 @@ const (
 
 // MarketBoard is a read model supplied by application code. It does not
 // contain persistence behavior, and RenderMarketBoard has no side effects.
+type NextGameTarget struct{ UserID, Name string }
+
 type MarketBoard struct {
+	ShowAlerts     bool
+	NextGame       []NextGameTarget
 	Identity       MarketIdentity
 	Title          string
 	Description    string
@@ -182,6 +186,12 @@ func RenderMarketBoard(board MarketBoard) ports.Message {
 		if customID := board.Identity.CustomID("confirm", ""); customID != "" {
 			message.Components = []ports.Component{{Label: "Confirm outcome", CustomID: customID, Style: ports.ButtonPrimary}}
 		}
+	}
+	for _, target := range board.NextGame {
+		message.Components = append(message.Components, ports.Component{Label: "🎲 Bet on " + target.Name + "'s next game", CustomID: board.Identity.CustomID("next", target.UserID), Style: ports.ButtonPrimary})
+	}
+	if board.ShowAlerts {
+		message.Components = append(message.Components, ports.Component{Emoji: "🔔", CustomID: board.Identity.CustomID("alerts", ""), Style: ports.ButtonSecondary})
 	}
 	return message
 }

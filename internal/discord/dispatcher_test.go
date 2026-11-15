@@ -9,13 +9,13 @@ import (
 	"github.com/smithsps/ddbm-unified/internal/ports"
 )
 
-func TestImmediateResponseUsesModalForPropAndSide(t *testing.T) {
+func TestImmediateResponseUsesModalForPropAndCustom(t *testing.T) {
 	prop := immediateResponse(ports.Interaction{Kind: ports.InteractionCommand, Command: "bet", Subcommand: "prop"})
 	if prop.Kind != ports.ResponseModal || prop.Modal == nil || prop.Modal.CustomID != "ddbm.bet|prop" {
 		t.Fatalf("prop response = %#v", prop)
 	}
 	id := MarketIdentity{MarketID: "7", Nonce: "persisted"}
-	side := immediateResponse(ports.Interaction{Kind: ports.InteractionComponent, CustomID: id.CustomID("side", "lose")})
+	side := immediateResponse(ports.Interaction{Kind: ports.InteractionComponent, CustomID: id.CustomID("custom", "lose")})
 	if side.Kind != ports.ResponseModal || side.Modal == nil {
 		t.Fatalf("side response = %#v", side)
 	}

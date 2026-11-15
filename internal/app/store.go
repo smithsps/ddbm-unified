@@ -15,6 +15,25 @@ import (
 // store satisfies it; keeping it an interface here documents the dependency
 // and keeps the direction of the import honest.
 type Store interface {
+	CreateNextGameMarket(context.Context, domain.CreateMarketRequest, domain.NextGameMarket) (string, bool, error)
+	GetNextGameMarket(context.Context, string) (domain.NextGameMarket, error)
+	WaitingNextGameMarkets(context.Context, string, []string) ([]domain.NextGameMarket, error)
+	ExpiredNextGameMarkets(context.Context, string, time.Time) ([]domain.NextGameMarket, error)
+	SetNextGameState(context.Context, string, string, time.Time) error
+	BindNextGameMarket(context.Context, string, string, time.Time, domain.RiotMarket, []domain.RiotSubject, []domain.RiotParticipant, string, string, time.Time) error
+
+	FoldableMarkets(context.Context, string, int) ([]string, error)
+	AppendRollupEntry(context.Context, domain.RollupEntry, int, string, time.Time) (int, error)
+	PendingRollups(context.Context, string, time.Time, int) ([]domain.RollupProjection, error)
+	RollupEntries(context.Context, string, string, int) ([]domain.RollupEntry, error)
+	UpdateRollupProjection(context.Context, domain.RollupProjection, time.Time) error
+	ResetRollupProjection(context.Context, string, string, int, time.Time) error
+	RollupEntriesAwaitingRemoval(context.Context, string) ([]string, error)
+	MarkBoardRemoved(context.Context, string) error
+	RecordMarketPing(context.Context, string, string, string, time.Time) error
+	MarketPings(context.Context, string) ([]domain.MarketPing, error)
+	DeleteMarketPings(context.Context, string) error
+
 	SetVoiceCategory(ctx context.Context, guildID, categoryID string, at time.Time) error
 	ClearVoiceCategory(ctx context.Context, guildID string) error
 	VoiceSettings(ctx context.Context, guildID string) (domain.VoiceSettings, error)
@@ -44,6 +63,7 @@ type Store interface {
 	MarketSummaries(ctx context.Context, guildID string, limit int) ([]domain.MarketSummary, error)
 	MarketCreator(ctx context.Context, guildID, marketID string) (string, error)
 	BetExists(ctx context.Context, marketID, userID string) (bool, error)
+	BetRequestAmount(context.Context, string) (int64, bool, error)
 	PlaceBet(context.Context, domain.PlaceBetRequest) (domain.Bet, error)
 	LockMarket(context.Context, domain.LockMarketRequest) error
 	LockDueMarkets(ctx context.Context, guildID string, at time.Time) (int, error)

@@ -47,7 +47,7 @@ func TestChampionDisplayBuildsTrackedAndFullRosterViews(t *testing.T) {
 		t.Fatal(err)
 	}
 	thumbnail, playing, lineup, err := svc.championDisplay(context.Background(), market.ID)
-	if err != nil || thumbnail == "" || playing != "Wukong Player" || lineup != "TOP  JG  MID  BOT  SUP\nWukong\nAnnie" {
+	if err != nil || thumbnail == "" || playing != "Wukong Player" || lineup != "⬛ TOP  JG  MID  BOT  SUP\n🟦 Wukong\n🟥 Annie" {
 		t.Fatalf("display = %q %q %q, %v", thumbnail, playing, lineup, err)
 	}
 	if err := store.CreateRiotMarket(context.Background(), domain.CreateMarketRequest{Market: domain.Market{ID: "lol-many", GuildID: testGuild, Title: "League", CreatedBy: "system", SubjectID: "u1", WinLabel: "Win", LoseLabel: "Loss", LocksAt: time.Now()}, ActorID: "system", RequestKey: "many", Now: time.Now()}, domain.RiotMarket{GameID: "game-many", MatchID: "match-many", RegionalRoute: "americas", SubjectPUUID: "p1"}, []domain.RiotSubject{{PUUID: "p1", DisplayName: "A", TeamID: 100, ChampionID: 62}, {PUUID: "p2", DisplayName: "B", TeamID: 100, ChampionID: 2}}, nil); err != nil {
@@ -70,7 +70,7 @@ func TestChampionDisplayBuildsTrackedAndFullRosterViews(t *testing.T) {
 
 func TestTeamLineupSplitsTeamsAndSkipsUnknownChampions(t *testing.T) {
 	svc := &Service{Champions: fakeChampionData{names: map[int]string{1: "Annie", 2: "Olaf"}}}
-	if got := svc.teamLineup(context.Background(), 100, []domain.RiotParticipant{{ChampionID: 1, TeamID: 100}, {ChampionID: 2, TeamID: 200}, {ChampionID: 99, TeamID: 200}}); got != "TOP  JG  MID  BOT  SUP\nAnnie\nOlaf" {
+	if got := svc.teamLineup(context.Background(), 100, []domain.RiotParticipant{{ChampionID: 1, TeamID: 100}, {ChampionID: 2, TeamID: 200}, {ChampionID: 99, TeamID: 200}}); got != "⬛ TOP  JG  MID  BOT  SUP\n🟦 Annie\n🟥 Olaf" {
 		t.Fatalf("lineup = %q", got)
 	}
 	if got := svc.teamLineup(context.Background(), 100, nil); got != "" {
@@ -88,7 +88,7 @@ func TestTeamLineupInfersNormalRoleOrder(t *testing.T) {
 	team := []domain.RiotParticipant{
 		{ChampionID: 4, TeamID: 100}, {ChampionID: 5, TeamID: 100}, {ChampionID: 2, TeamID: 100, Spell1ID: 11}, {ChampionID: 3, TeamID: 100}, {ChampionID: 1, TeamID: 100},
 	}
-	if got, want := svc.teamLineup(context.Background(), 100, team), "TOP  JG  MID  BOT  SUP\nTop  Jungle  Mid  Bot  Support"; got != want {
+	if got, want := svc.teamLineup(context.Background(), 100, team), "⬛ TOP  JG  MID  BOT  SUP\n🟦 Top  Jungle  Mid  Bot  Support"; got != want {
 		t.Fatalf("lineup = %q, want %q", got, want)
 	}
 }

@@ -56,8 +56,13 @@ func immediateResponse(interaction ports.Interaction) ports.Response {
 		if strings.HasPrefix(interaction.CustomID, "ddbm.admin-confirm|") {
 			return ports.Response{Kind: ports.ResponseDeferUpdate}
 		}
-		if action, ok := ParseMarketCustomID(interaction.CustomID); ok && action.Action == "side" {
-			return amountModal(action)
+		if action, ok := ParseMarketCustomID(interaction.CustomID); ok {
+			switch action.Action {
+			case "custom":
+				return amountModal(action)
+			case "quick", "daily":
+				return ports.Response{Kind: ports.ResponseDeferUpdate}
+			}
 		}
 		// A role toggle lives on the private panel the "open" click created, so
 		// the ack must update that same message rather than spawn another one.

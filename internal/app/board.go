@@ -39,9 +39,14 @@ func (s *Service) registerBoard(ctx context.Context, marketID string, at time.Ti
 // safe to call repeatedly: the stored applied revision and the create nonce
 // make a duplicate post impossible.
 func (s *Service) ProjectMarket(ctx context.Context, marketID string) error {
+	s.projectionMu.Lock()
+	defer s.projectionMu.Unlock()
 	projection, err := s.Store.GetMarketProjection(ctx, marketID)
 	if err != nil {
 		return err
+	}
+	if projection.Status == "folded" {
+		return nil
 	}
 	market, err := s.Store.GetMarket(ctx, s.GuildID, marketID)
 	if err != nil {
@@ -66,6 +71,7 @@ func (s *Service) ProjectMarket(ctx context.Context, marketID string) error {
 	identity := discord.MarketIdentity{MarketID: marketID, Nonce: projection.Nonce}
 	board := discord.MarketBoard{
 		Identity:      identity,
+		ShowAlerts:    s.AlertRoleID != "",
 		Title:         market.Title,
 		FirstLabel:    market.WinLabel,
 		SecondLabel:   market.LoseLabel,
@@ -78,6 +84,34 @@ func (s *Service) ProjectMarket(ctx context.Context, marketID string) error {
 		PayoutSummary: payoutSummary(payouts),
 		Condensed:     market.State != domain.MarketOpen && len(bettors) == 0,
 		ThumbnailURL:  thumbnailURL, PlayingSummary: playingSummary, LineupSummary: lineupSummary,
+	}
+	riotMarket, riotErr := s.Store.GetRiotMarket(ctx, marketID)
+	if riotErr != nil && !errors.Is(riotErr, domain.ErrNotFound) {
+		return riotErr
+	}
+	if riotMarket.State == domain.RiotAbandoned {
+		board.Description = "Riot never reported a result. An admin needs to resolve this."
+	}
+	if riotMarket.State == domain.RiotWatching && market.State == domain.MarketLocked {
+		subjects, err := s.Store.RiotMarketSubjects(ctx, marketID)
+		if err != nil {
+			return err
+		}
+		for _, subject := range subjects {
+			name := subject.DisplayName
+			if name == "" {
+				name = subject.DiscordUserID
+			}
+			board.NextGame = append(board.NextGame, discord.NextGameTarget{UserID: subject.DiscordUserID, Name: name})
+		}
+	}
+	next, err := s.Store.GetNextGameMarket(ctx, marketID)
+	if err != nil && !errors.Is(err, domain.ErrNotFound) {
+		return err
+	}
+	if next.State == domain.NextGameWaiting {
+		board.ThumbnailURL = ""
+		board.Description = fmt.Sprintf("Waiting for %s to start a game · refunded <t:%d:t> if no game starts", next.SubjectName, next.ExpiresAt.Unix())
 	}
 	boards := discord.MarketBoards{Discord: s.Discord}
 	now := s.now()
@@ -133,11 +167,15 @@ func (s *Service) Reconcile(ctx context.Context) error {
 	if locked > 0 {
 		s.log("locked %d market(s) whose betting window closed", locked)
 	}
+	var failures error
+	failures = errors.Join(failures, s.expireNextGames(ctx))
+	failures = errors.Join(failures, s.foldFinishedMarkets(ctx))
+	failures = errors.Join(failures, s.projectRollups(ctx))
+	failures = errors.Join(failures, s.removeFoldedBoards(ctx))
 	pending, err := s.Store.PendingProjections(ctx, s.GuildID, now, 25)
 	if err != nil {
-		return fmt.Errorf("list pending market boards: %w", err)
+		return errors.Join(failures, fmt.Errorf("list pending market boards: %w", err))
 	}
-	var failures error
 	for _, p := range pending {
 		if err := s.ProjectMarket(ctx, p.MarketID); err != nil {
 			failures = errors.Join(failures, fmt.Errorf("project market %s: %w", p.MarketID, err))

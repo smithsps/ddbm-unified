@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/smithsps/ddbm-unified/internal/discord"
@@ -19,6 +20,9 @@ import (
 // the interaction before a method here runs, so every reply is an edit of that
 // deferred, ephemeral response.
 type Service struct {
+	// Background refreshes must finish before folding removes their boards.
+	projectionMu   sync.Mutex
+	projectionWork sync.WaitGroup
 	// Pick defaults to math/rand/v2.IntN when nil; tests set it for repeatable names.
 	Pick func(n int) int
 	// Nil Voice or empty BotUserID means voice room creation is inert.
@@ -137,10 +141,29 @@ func (s *Service) handleComponent(ctx context.Context, in ports.Interaction) err
 	if err := s.checkBoardIdentity(ctx, action.Identity); err != nil {
 		return s.reply(ctx, in, "%s", err.Error())
 	}
-	if action.Action == "confirm" {
+	// These handlers return storage errors without replying; answering here
+	// keeps the member from staring at "thinking…" forever.
+	var err error
+	switch action.Action {
+	case "next":
+		err = s.openNextGame(ctx, in, action)
+	case "side":
+		err = s.showSlip(ctx, in, action.Identity.MarketID, action.Value, "")
+	case "quick":
+		err = s.quickBet(ctx, in, action)
+	case "daily":
+		err = s.claimDailyFromSlip(ctx, in, action)
+	case "alerts":
+		return s.toggleAlerts(ctx, in)
+	case "confirm":
 		return s.confirmMarket(ctx, in, action.Identity.MarketID)
+	default:
+		return s.reply(ctx, in, "That button is no longer valid.")
 	}
-	return s.reply(ctx, in, "That button is no longer valid.")
+	if err != nil {
+		return s.fail(ctx, in, "finish that", err)
+	}
+	return nil
 }
 
 func (s *Service) handleModal(ctx context.Context, in ports.Interaction) error {
@@ -214,7 +237,9 @@ func (s *Service) requireManager(ctx context.Context, in ports.Interaction, mark
 // projectInBackground refreshes a board without making the member wait for
 // Discord. The reconciliation pass repairs anything this misses.
 func (s *Service) projectInBackground(marketID string) {
+	s.projectionWork.Add(1)
 	go func() {
+		defer s.projectionWork.Done()
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
 		if err := s.ProjectMarket(ctx, marketID); err != nil {

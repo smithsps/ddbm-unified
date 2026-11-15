@@ -28,7 +28,7 @@ func (s *Store) GetMarketProjection(ctx context.Context, marketID string) (p dom
 	return p, err
 }
 func (s *Store) UpdateMarketProjection(ctx context.Context, p domain.MarketProjection, at time.Time) error {
-	_, err := s.db.ExecContext(ctx, "UPDATE discord_market_messages SET message_id=?,status=?,last_error=?,applied_revision=?,attempt=?,next_retry_at=?,updated_at=? WHERE market_id=? AND nonce=?", nullable(p.MessageID), p.Status, p.LastError, p.AppliedRevision, p.Attempt, nullTime(p.NextRetryAt), now(at), p.MarketID, p.Nonce)
+	_, err := s.db.ExecContext(ctx, "UPDATE discord_market_messages SET message_id=?,status=?,last_error=?,applied_revision=?,attempt=?,next_retry_at=?,updated_at=? WHERE market_id=? AND nonce=? AND status!='folded'", nullable(p.MessageID), p.Status, p.LastError, p.AppliedRevision, p.Attempt, nullTime(p.NextRetryAt), now(at), p.MarketID, p.Nonce)
 	return err
 }
 
@@ -43,7 +43,7 @@ func (s *Store) PendingProjections(ctx context.Context, guildID string, at time.
 	rows, err := s.db.QueryContext(ctx, `
 SELECT p.market_id,p.channel_id,coalesce(p.message_id,''),p.nonce,p.status,p.last_error,m.revision,p.applied_revision,p.attempt
 FROM discord_market_messages p JOIN markets m ON m.id=p.market_id
-WHERE m.guild_id=? AND (p.message_id IS NULL OR p.applied_revision<m.revision OR p.status IN ('pending','error'))
+WHERE m.guild_id=? AND p.status!='folded' AND (p.message_id IS NULL OR p.applied_revision<m.revision OR p.status IN ('pending','error'))
   AND (p.next_retry_at IS NULL OR p.next_retry_at<=?)
 ORDER BY p.updated_at LIMIT ?`, guildID, now(at), limit)
 	if err != nil {
@@ -73,7 +73,7 @@ func (s *Store) TouchProjection(ctx context.Context, marketID string, at time.Ti
 // next projection pass posts a fresh board. It is the recovery path for a
 // board that was deleted or lost in a channel purge.
 func (s *Store) ResetProjection(ctx context.Context, marketID string, at time.Time) error {
-	_, err := s.db.ExecContext(ctx, "UPDATE discord_market_messages SET message_id=NULL,applied_revision=0,status='pending',last_error='',attempt=0,next_retry_at=NULL,updated_at=? WHERE market_id=?", now(at), marketID)
+	_, err := s.db.ExecContext(ctx, "UPDATE discord_market_messages SET message_id=NULL,applied_revision=0,status='pending',last_error='',attempt=0,next_retry_at=NULL,updated_at=? WHERE market_id=? AND status!='folded'", now(at), marketID)
 	return err
 }
 

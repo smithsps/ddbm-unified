@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/smithsps/ddbm-unified/internal/domain"
-	"github.com/smithsps/ddbm-unified/internal/ports"
 	"github.com/smithsps/ddbm-unified/internal/riot"
 )
 
@@ -198,25 +197,7 @@ func (p *RiotPoller) rescheduleOrAbandon(ctx context.Context, tracked domain.Rio
 		return err
 	}
 	p.log("gave up on League market %s (%s): %s", tracked.MarketID, tracked.MatchID, reason)
-	p.announceAbandoned(ctx, tracked)
-	return nil
-}
-
-func (p *RiotPoller) announceAbandoned(ctx context.Context, tracked domain.RiotMarket) {
-	if p.Service.MarketChannelID == "" {
-		return
-	}
-	market, err := p.store().GetMarket(ctx, p.guild(), tracked.MarketID)
-	title := tracked.MatchID
-	if err == nil {
-		title = market.Title
-	}
-	message := ports.Message{Content: fmt.Sprintf(
-		"No result arrived for **%s** (`%s`). Settle it with `/bet resolve` or refund it with `/bet cancel`.",
-		title, tracked.MarketID)}
-	if _, err := p.Service.Discord.CreateMessage(ctx, p.Service.MarketChannelID, message); err != nil {
-		p.log("could not announce the abandoned market %s: %v", tracked.MarketID, err)
-	}
+	return p.store().TouchProjection(ctx, tracked.MarketID, now)
 }
 
 // --------------------------------------------------------------- tracking ---
@@ -386,13 +367,50 @@ func (p *RiotPoller) maybeOpenMarket(ctx context.Context, game riot.LiveGame, in
 	for _, participant := range game.Participants {
 		participants = append(participants, domain.RiotParticipant{ChampionID: participant.ChampionID, TeamID: participant.TeamID, Spell1ID: participant.Spell1ID, Spell2ID: participant.Spell2ID})
 	}
-	err := p.store().CreateRiotMarket(ctx, domain.CreateMarketRequest{
-		Market: market, ActorID: systemActor, RequestKey: "riot:open:" + game.MatchID, Now: now,
-	}, domain.RiotMarket{
+	tracked := domain.RiotMarket{
 		GameID: game.GameID, MatchID: game.MatchID, PlatformID: game.PlatformID,
 		RegionalRoute: riot.RegionalRoute(game.PlatformID), SubjectPUUID: subjects[0].PUUID,
 		GameStartedAt: game.StartedAt, NextPollAt: now.Add(p.TrackingInterval),
-	}, subjects, participants)
+	}
+	users := make([]string, 0, len(subjects))
+	for _, subject := range subjects {
+		users = append(users, subject.DiscordUserID)
+	}
+	waiting, err := p.store().WaitingNextGameMarkets(ctx, p.guild(), users)
+	if err != nil {
+		return err
+	}
+	if len(waiting) > 0 {
+		bound := waiting[0]
+		err = p.store().BindNextGameMarket(ctx, bound.MarketID, market.Title, market.LocksAt, tracked, subjects, participants, systemActor, "riot:bind:"+game.MatchID, now)
+		if errors.Is(err, domain.ErrConflict) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		var failures error
+		for _, other := range waiting[1:] {
+			err := p.store().CancelMarket(ctx, domain.CancelMarketRequest{GuildID: p.guild(), MarketID: other.MarketID, ActorID: systemActor, RequestKey: "nextgame:shared:" + other.MarketID, Now: now, NextGameState: domain.NextGameCanceled})
+
+			failures = errors.Join(failures, err)
+		}
+		if _, err := p.store().GetMarketProjection(ctx, bound.MarketID); errors.Is(err, domain.ErrNotFound) {
+			if err := p.Service.registerBoard(ctx, bound.MarketID, now); err != nil {
+				return errors.Join(failures, err)
+			}
+		} else if err != nil {
+			return errors.Join(failures, err)
+		}
+		if err := p.Service.ProjectMarket(ctx, bound.MarketID); err != nil {
+			return errors.Join(failures, err)
+		}
+		p.Service.announceMarket(ctx, bound.MarketID, bound.SubjectName+"'s next game started: **"+market.Title+"**")
+		return failures
+	}
+	err = p.store().CreateRiotMarket(ctx, domain.CreateMarketRequest{
+		Market: market, ActorID: systemActor, RequestKey: "riot:open:" + game.MatchID, Now: now,
+	}, tracked, subjects, participants)
 	if errors.Is(err, domain.ErrConflict) {
 		return nil // Another pass already opened this game.
 	}
@@ -406,7 +424,7 @@ func (p *RiotPoller) maybeOpenMarket(ctx context.Context, game riot.LiveGame, in
 	if err := p.Service.ProjectMarket(ctx, marketID); err != nil {
 		return err
 	}
-	p.Service.announceMarket(ctx, market.Title)
+	p.Service.announceMarket(ctx, market.ID, "new market: **"+market.Title+"**")
 	return nil
 }
 
@@ -490,12 +508,12 @@ func (s *Service) teamLineup(ctx context.Context, ourTeam int, participants []do
 		return ""
 	}
 	header := s.roleHeader(ctx)
-	lines := []string{header}
+	lines := []string{"⬛ " + header}
 	if len(allies) > 0 {
-		lines = append(lines, strings.Join(allies, "  "))
+		lines = append(lines, "🟦 "+strings.Join(allies, "  "))
 	}
 	if len(enemies) > 0 {
-		lines = append(lines, strings.Join(enemies, "  "))
+		lines = append(lines, "🟥 "+strings.Join(enemies, "  "))
 	}
 	return strings.Join(lines, "\n")
 }

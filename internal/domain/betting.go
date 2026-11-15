@@ -89,6 +89,8 @@ type ConfirmMarketRequest struct {
 	Now                                    time.Time
 }
 type CancelMarketRequest struct {
+	// NextGameState makes expiration and shared-game refunds conditional on still waiting.
+	NextGameState                          string
 	GuildID, MarketID, ActorID, RequestKey string
 	Now                                    time.Time
 }
@@ -138,4 +140,10 @@ func LegacyAudit(losingPool, preexistingPool int64, stakes []int64, winningPool 
 	a.Minted = a.Topup - a.PoolDraw
 	a.PoolDelta = a.PotSurplus - a.PoolDraw
 	return a
+}
+
+// EstimatedProfit uses the settlement rule with the current pools.
+func EstimatedProfit(stake, sidePool, otherPool int64) int64 {
+	profit, _ := LegacyProfit(stake, sidePool, otherPool)
+	return profit
 }
