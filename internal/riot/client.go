@@ -136,9 +136,11 @@ func (c *Client) Match(ctx context.Context, matchID, route string) (Match, error
 			EndStamp     int64  `json:"gameEndTimestamp"`
 			Duration     int    `json:"gameDuration"`
 			Participants []struct {
-				PUUID  string `json:"puuid"`
-				Win    bool   `json:"win"`
-				TeamID int    `json:"teamId"`
+				PUUID        string `json:"puuid"`
+				Win          bool   `json:"win"`
+				TeamID       int    `json:"teamId"`
+				ChampionID   int    `json:"championId"`
+				TeamPosition string `json:"teamPosition"`
 			} `json:"participants"`
 		} `json:"info"`
 	}
@@ -165,7 +167,7 @@ func (c *Client) Match(ctx context.Context, matchID, route string) (Match, error
 		match.EndedAt = match.StartedAt.Add(time.Duration(match.DurationSeconds) * time.Second)
 	}
 	for _, p := range body.Info.Participants {
-		match.Participants = append(match.Participants, MatchParticipant{PUUID: p.PUUID, Win: p.Win, TeamID: p.TeamID})
+		match.Participants = append(match.Participants, MatchParticipant{PUUID: p.PUUID, Win: p.Win, TeamID: p.TeamID, ChampionID: p.ChampionID, Position: p.TeamPosition})
 	}
 	c.cacheMatch(matchID, match, false, c.matchTTL())
 	return match, nil

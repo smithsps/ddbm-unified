@@ -151,7 +151,7 @@ func (s *Service) tryBet(ctx context.Context, user, marketID, side string, amoun
 		}
 	case errors.Is(err, domain.ErrInsufficientFunds):
 		balance, e := s.Store.Balance(ctx, s.GuildID, user)
-		return empty, fmt.Sprintf("You have **%d** coins. Pick a smaller amount, or use All in.", balance), e
+		return empty, fmt.Sprintf("You have **%d** coins. Pick a smaller amount, or use Max bet.", balance), e
 	}
 	if err != nil {
 		return empty, "", err

@@ -15,6 +15,12 @@ type fakeChampionData struct {
 	names, slugs map[int]string
 	tags         map[int][]string
 	icons        map[int][]byte
+	rates        map[int][5]float64
+}
+
+func (f fakeChampionData) PositionRates(_ context.Context, id int) ([5]float64, bool) {
+	r, ok := f.rates[id]
+	return r, ok
 }
 
 func (f fakeChampionData) DisplayName(_ context.Context, id int) string { return f.names[id] }
@@ -75,6 +81,47 @@ func TestTeamLineupSplitsTeamsAndSkipsUnknownChampions(t *testing.T) {
 	}
 	if got := svc.teamLineup(context.Background(), 100, nil); got != "" {
 		t.Fatalf("empty lineup = %q", got)
+	}
+}
+
+func TestASettledTeamIsOrderedByTheRecordedPositions(t *testing.T) {
+	// Tags alone would put the Marksman bot; Riot says it went top.
+	svc := &Service{Champions: fakeChampionData{
+		names: map[int]string{1: "Ashe", 2: "Garen", 3: "Lux", 4: "Vi", 5: "Thresh"},
+		tags:  map[int][]string{1: {"Marksman"}, 2: {"Fighter"}, 3: {"Mage"}, 4: {"Fighter"}, 5: {"Support"}},
+	}}
+	team := []domain.RiotParticipant{
+		{ChampionID: 2, TeamID: 100, Position: "BOTTOM"}, {ChampionID: 5, TeamID: 100, Position: "UTILITY"}, {ChampionID: 4, TeamID: 100, Position: "JUNGLE"},
+		{ChampionID: 3, TeamID: 100, Position: "MIDDLE"}, {ChampionID: 1, TeamID: 100, Position: "TOP"},
+	}
+	if got, want := svc.teamLineup(context.Background(), 100, team), "⬛ TOP  JG  MID  BOT  SUP\n🟦 Ashe  Vi  Lux  Garen  Thresh"; got != want {
+		t.Fatalf("lineup = %q, want %q", got, want)
+	}
+}
+func TestALiveTeamIsOrderedByPlayRatesOverTags(t *testing.T) {
+	// Both are tagged Assassin/Fighter; only play rates tell top from mid.
+	svc := &Service{Champions: fakeChampionData{
+		names: map[int]string{1: "Yone", 2: "Jungle", 3: "Riven", 4: "Bot", 5: "Support"},
+		tags:  map[int][]string{1: {"Assassin", "Fighter"}, 2: {"Fighter"}, 3: {"Fighter", "Assassin"}, 4: {"Marksman"}, 5: {"Support"}},
+		rates: map[int][5]float64{1: {2, 0, 6, 0, 0}, 3: {5, 0, 0.5, 0, 0}},
+	}}
+	team := []domain.RiotParticipant{
+		{ChampionID: 1, TeamID: 100}, {ChampionID: 3, TeamID: 100}, {ChampionID: 2, TeamID: 100, Spell1ID: 11}, {ChampionID: 4, TeamID: 100}, {ChampionID: 5, TeamID: 100},
+	}
+	if got, want := svc.teamLineup(context.Background(), 100, team), "⬛ TOP  JG  MID  BOT  SUP\n🟦 Riven  Jungle  Yone  Bot  Support"; got != want {
+		t.Fatalf("lineup = %q, want %q", got, want)
+	}
+}
+func TestAPartlyRecordedTeamIsStillGuessed(t *testing.T) {
+	svc := &Service{Champions: fakeChampionData{
+		names: map[int]string{1: "Top", 2: "Jungle", 3: "Mid", 4: "Bot", 5: "Support"},
+		tags:  map[int][]string{1: {"Fighter"}, 2: {"Fighter"}, 3: {"Mage"}, 4: {"Marksman"}, 5: {"Support"}},
+	}}
+	team := []domain.RiotParticipant{
+		{ChampionID: 4, TeamID: 100, Position: "BOTTOM"}, {ChampionID: 5, TeamID: 100}, {ChampionID: 2, TeamID: 100, Spell1ID: 11}, {ChampionID: 3, TeamID: 100}, {ChampionID: 1, TeamID: 100},
+	}
+	if got, want := svc.teamLineup(context.Background(), 100, team), "⬛ TOP  JG  MID  BOT  SUP\n🟦 Top  Jungle  Mid  Bot  Support"; got != want {
+		t.Fatalf("lineup = %q, want %q", got, want)
 	}
 }
 

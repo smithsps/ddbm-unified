@@ -147,8 +147,10 @@ page still works — it falls back to a free-text role ID.
 
 ## Betting in the market channel
 
-**Bet Win/Loss** opens a private slip with 25, 50, 100, **All in**, and
-**Custom…** amounts. Presets add to an existing stake on the same side and
+**Bet Win/Loss** opens a private slip with 25, 50, 100, **Max bet**, and
+**Custom…** amounts. A winner always profits at least their stake, up to 1,000
+coins; **Max bet** tops your stake up to that 1,000, limited by your balance.
+Presets add to an existing stake on the same side and
 refresh the slip in place. Amounts above your balance are disabled; below 25
 coins the slip offers **🎁 Claim daily**. The payout estimate uses the current
 pools and can change before settlement. You cannot switch sides after betting.
@@ -156,8 +158,14 @@ A game's subjects can bet Win, but cannot bet Loss on their own game, including
 every tracked subject in a shared game. Props without subjects are unaffected.
 
 Resolved and canceled markets fold into one rollup per economy day, with
-additional parts if needed. League entries include both teams. Boards and
-their alert pings are deleted only after the rollup has been posted.
+additional parts if needed. League entries include both teams, in
+Top-to-Support order from the positions Riot records for the finished match.
+A live board has no positions to read, so it guesses: Smite marks the jungler
+and the rest come from each champion's position play rates (Meraki Analytics'
+community data, refreshed daily), falling back to Data Dragon class tags for a
+champion that data does not cover yet. If Meraki is unreachable the board
+still works, with tag-based guesses. Boards and their alert pings are deleted
+only after the rollup has been posted.
 Boards already finished before this upgrade are left alone.
 
 Locked, live League boards offer **🎲 Bet on <name>'s next game** for each

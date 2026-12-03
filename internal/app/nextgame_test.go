@@ -141,7 +141,7 @@ func TestWaitingMarketIsRefundedAfterTwelveHoursWithoutAGame(t *testing.T) {
 		t.Fatal(balance)
 	}
 	e, err := p.Service.rollupEntry(context.Background(), id)
-	if err != nil || e.Staked != 100 || !strings.Contains(e.Text, "no game within 12 hours · 1 bets refunded") {
+	if err != nil || e.Staked != 100 || !strings.Contains(e.Text, "no game within 12 hours · 1 bet refunded") {
 		t.Fatal(e, err)
 	}
 	if err := p.Service.Reconcile(context.Background()); err != nil {

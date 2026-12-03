@@ -98,6 +98,7 @@ type Store interface {
 	ScheduleRiotPoll(ctx context.Context, marketID string, next time.Time, failure string) error
 	RecordTrackingPoll(ctx context.Context, marketID string, misses int, next time.Time) error
 	AdvanceRiotMarket(ctx context.Context, marketID, state string, at, next time.Time) error
+	RecordRiotMatch(ctx context.Context, marketID string, ended time.Time, players []domain.RiotParticipant) error
 
 	// Role menus.
 	CreateRoleMenu(ctx context.Context, m domain.RoleMenu, at time.Time) error

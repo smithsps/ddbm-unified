@@ -186,7 +186,7 @@ func (s *Store) RiotMarketSubjects(ctx context.Context, marketID string) ([]doma
 func (s *Store) RiotMarketParticipants(ctx context.Context, marketID string) ([]domain.RiotParticipant, error) {
 	// The Spectator API does not expose lane assignments. Preserve its player
 	// order so the board's Top-to-Support columns stay stable for a game.
-	rows, err := s.db.QueryContext(ctx, "SELECT champion_id,team_id,spell1_id,spell2_id FROM riot_market_participants WHERE market_id=? ORDER BY rowid", marketID)
+	rows, err := s.db.QueryContext(ctx, "SELECT champion_id,team_id,spell1_id,spell2_id,position FROM riot_market_participants WHERE market_id=? ORDER BY rowid", marketID)
 	if err != nil {
 		return nil, err
 	}
@@ -194,7 +194,7 @@ func (s *Store) RiotMarketParticipants(ctx context.Context, marketID string) ([]
 	out := []domain.RiotParticipant{}
 	for rows.Next() {
 		var p domain.RiotParticipant
-		if err := rows.Scan(&p.ChampionID, &p.TeamID, &p.Spell1ID, &p.Spell2ID); err != nil {
+		if err := rows.Scan(&p.ChampionID, &p.TeamID, &p.Spell1ID, &p.Spell2ID, &p.Position); err != nil {
 			return nil, err
 		}
 		out = append(out, p)
@@ -229,6 +229,28 @@ func (s *Store) AdvanceRiotMarket(ctx context.Context, marketID, state string, a
 	}
 	_, err := s.db.ExecContext(ctx, "UPDATE riot_markets SET state=?,next_poll_at=?,game_ended_at=coalesce(game_ended_at,?),updated_at=? WHERE market_id=?", state, nullTime(next), ended, now(at), marketID)
 	return err
+}
+
+// RecordRiotMatch keeps what only the finished match knows: its real end,
+// which replaces the poller's late estimate, and each player's position,
+// matched to the spectator's players by team and champion.
+func (s *Store) RecordRiotMatch(ctx context.Context, marketID string, ended time.Time, players []domain.RiotParticipant) error {
+	return s.WithImmediateTx(ctx, func(c *sql.Conn) error {
+		if !ended.IsZero() {
+			if _, err := c.ExecContext(ctx, "UPDATE riot_markets SET game_ended_at=? WHERE market_id=?", now(ended), marketID); err != nil {
+				return err
+			}
+		}
+		for _, p := range players {
+			if p.Position == "" {
+				continue
+			}
+			if _, err := c.ExecContext(ctx, "UPDATE riot_market_participants SET position=? WHERE market_id=? AND team_id=? AND champion_id=?", p.Position, marketID, p.TeamID, p.ChampionID); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 }
 
 func insertRiotMarket(ctx context.Context, c *sql.Conn, marketID string, riot domain.RiotMarket, subjects []domain.RiotSubject, participants []domain.RiotParticipant, at time.Time) error {

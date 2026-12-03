@@ -2,11 +2,13 @@ package app
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/smithsps/ddbm-unified/internal/domain"
+	"github.com/smithsps/ddbm-unified/internal/riot"
 )
 
 func finishGamble(t *testing.T, s *Service, id string) {
@@ -157,7 +159,72 @@ func TestLeagueRollupEntryShowsBothTeams(t *testing.T) {
 		t.Fatal(err)
 	}
 	e, err := p.Service.rollupEntry(context.Background(), id)
-	if err != nil || !strings.Contains(e.Text, "🟦 ") || !strings.Contains(e.Text, "  vs  🟥 ") {
+	if err != nil || !strings.Contains(e.Text, "\n-# ") || !strings.Contains(e.Text, "  vs  ") || strings.Contains(e.Text, "🟦") {
+		t.Fatal(e, err)
+	}
+}
+
+// settleLeagueGame ends Alice's live game as a win that ran the given length.
+func settleLeagueGame(t *testing.T, p *RiotPoller, api *fakeRiot, c *fixedClock, started time.Time, length time.Duration) {
+	t.Helper()
+	endGame(t, p, api, c)
+	api.setMatch(riot.Match{
+		MatchID: liveMatchID, GameID: "4001", PlatformID: "NA1", QueueID: 420,
+		DurationSeconds: int(length.Seconds()), StartedAt: started, EndedAt: started.Add(length),
+		Participants: []riot.MatchParticipant{{PUUID: "puuid-alice", Win: true, TeamID: 100}},
+	})
+	c.advance(3 * time.Minute)
+	if err := p.Tick(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+}
+func TestSettlingAGameRecordsEachPlayersPosition(t *testing.T) {
+	p, api, _, store, c := newPoller(t)
+	started := c.Now()
+	id := openLiveMarket(t, p, api, store, c)
+	endGame(t, p, api, c)
+	api.setMatch(riot.Match{
+		MatchID: liveMatchID, GameID: "4001", PlatformID: "NA1", QueueID: 420, DurationSeconds: 1800, StartedAt: started,
+		Participants: []riot.MatchParticipant{{PUUID: "puuid-alice", Win: true, TeamID: 100, Position: "MIDDLE"}},
+	})
+	c.advance(3 * time.Minute)
+	if err := p.Tick(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	players, err := store.RiotMarketParticipants(context.Background(), id)
+	if err != nil || len(players) != 1 || players[0].Position != "MIDDLE" {
+		t.Fatal(players, err)
+	}
+}
+func TestRollupEntryLeavesOutBetStatsWhenNobodyBet(t *testing.T) {
+	p, api, _, store, c := newPoller(t)
+	started := c.Now()
+	id := openLiveMarket(t, p, api, store, c)
+	settleLeagueGame(t, p, api, c, started, 31*time.Minute)
+	e, err := p.Service.rollupEntry(context.Background(), id)
+	if err != nil || !strings.HasPrefix(e.Text, "✅ **Alice** won ·") || strings.Contains(e.Text, "bet") || strings.Contains(e.Text, "paid") {
+		t.Fatal(e, err)
+	}
+}
+func TestRollupEntryShowsWhenTheGameStartedAndItsTrueLength(t *testing.T) {
+	p, api, _, store, c := newPoller(t)
+	started := c.Now()
+	id := openLiveMarket(t, p, api, store, c)
+	// The poller notices the game is over minutes late; the length must come from the match record.
+	settleLeagueGame(t, p, api, c, started, 31*time.Minute)
+	e, err := p.Service.rollupEntry(context.Background(), id)
+	if want := fmt.Sprintf(" · <t:%d:t> · 31m", started.Unix()); err != nil || !strings.Contains(e.Text, want) {
+		t.Fatal(e, err, want)
+	}
+}
+func TestRollupEntryCountsASingleBetInTheSingular(t *testing.T) {
+	p, api, _, store, c := newPoller(t)
+	started := c.Now()
+	id := openLiveMarket(t, p, api, store, c)
+	bet(t, store, id, "backer", domain.SideWin, 100)
+	settleLeagueGame(t, p, api, c, started, 31*time.Minute)
+	e, err := p.Service.rollupEntry(context.Background(), id)
+	if err != nil || !strings.Contains(e.Text, " · 1 bet · ") || !strings.Contains(e.Text, " · top ") {
 		t.Fatal(e, err)
 	}
 }

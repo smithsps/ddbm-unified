@@ -12,6 +12,7 @@ type BetSlip struct {
 	Identity                     MarketIdentity
 	MarketTitle, Side, SideLabel string
 	Balance, Stake, PaysAbout    int64
+	MaxBet                       int64
 	Notice                       string
 	Blocked                      bool
 }
@@ -46,7 +47,7 @@ func RenderBetSlip(b BetSlip) ports.Message {
 		m.Components = append(m.Components, ports.Component{Label: label, Style: style, CustomID: b.Identity.CustomID("quick", b.Side+":"+strconv.FormatInt(amount, 10)), Disabled: amount > b.Balance})
 	}
 	m.Components = append(m.Components,
-		ports.Component{Label: fmt.Sprintf("All in (%d)", b.Balance), Style: style, CustomID: b.Identity.CustomID("quick", b.Side+":all"), Disabled: b.Balance <= 0},
+		ports.Component{Label: fmt.Sprintf("Max bet (%d)", b.MaxBet), Style: style, CustomID: b.Identity.CustomID("quick", b.Side+":max"), Disabled: b.MaxBet <= 0},
 		ports.Component{Label: "Custom…", Style: ports.ButtonSecondary, CustomID: b.Identity.CustomID("custom", b.Side)})
 	if b.Balance < 25 {
 		m.Components = append(m.Components, ports.Component{Label: "Claim daily", Emoji: "🎁", Style: ports.ButtonPrimary, CustomID: b.Identity.CustomID("daily", b.Side)})

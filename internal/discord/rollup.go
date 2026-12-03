@@ -24,7 +24,7 @@ func RenderDailyRollup(r DailyRollup) ports.Message {
 	// Join their lines into one block; the store keeps their total below 3500 characters.
 	lines := []string{}
 	if len(r.Entries) > 0 {
-		lines = append(lines, strings.Join(r.Entries, "\n"))
+		lines = append(lines, strings.Join(r.Entries, "\n\n"))
 	}
 	lines = append(lines, fmt.Sprintf("-# %d markets · %d coins bet", r.Markets, r.Staked))
 	color := 0x5865F2

@@ -33,6 +33,16 @@ func TestBetSlipDisablesAmountsAboveTheBalance(t *testing.T) {
 		t.Fatal(m.Components)
 	}
 }
+func TestBetSlipDisablesMaxBetAtTheMatchCap(t *testing.T) {
+	m := RenderBetSlip(BetSlip{Identity: MarketIdentity{MarketID: "one", Nonce: "nonce"}, Side: "win", Balance: 400, Stake: 1000})
+	if b := m.Components[3]; b.Label != "Max bet (0)" || !b.Disabled {
+		t.Fatal(b)
+	}
+	m = RenderBetSlip(BetSlip{Identity: MarketIdentity{MarketID: "one", Nonce: "nonce"}, Side: "win", Balance: 400, Stake: 700, MaxBet: 300})
+	if b := m.Components[3]; b.Label != "Max bet (300)" || b.Disabled {
+		t.Fatal(b)
+	}
+}
 func TestBetSlipOffersDailyClaimWhenBalanceIsBelowTheSmallestAmount(t *testing.T) {
 	for _, balance := range []int64{0, 24, 25} {
 		m := RenderBetSlip(BetSlip{Identity: MarketIdentity{MarketID: "one", Nonce: "nonce"}, Side: "lose", Balance: balance})
@@ -93,6 +103,12 @@ func TestLiveLeagueBoardOffersANextGameButtonPerSubject(t *testing.T) {
 	}
 }
 
+func TestDailyRollupSeparatesGamesWithABlankLine(t *testing.T) {
+	m := RenderDailyRollup(DailyRollup{Nonce: "nonce", DayLabel: "Saturday 15 Nov", Part: 1, Entries: []string{"✅ one", "❌ two"}, Markets: 2})
+	if m.V2.Lines[0] != "✅ one\n\n❌ two" {
+		t.Fatalf("%q", m.V2.Lines[0])
+	}
+}
 func TestDailyRollupKeepsBusyDaysWithinTheComponentLimit(t *testing.T) {
 	entries := make([]string, 60)
 	for i := range entries {

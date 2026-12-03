@@ -302,15 +302,15 @@ func TestSettlementConservesCoins(t *testing.T) {
 	if _, err := s.ConfirmMarket(ctx, domain.ConfirmMarketRequest{GuildID: guild, MarketID: "m1", ActorID: "alice", RequestKey: "confirm-1", Now: at(15)}); err != nil {
 		t.Fatalf("confirm: %v", err)
 	}
-	// Alice: stake 300, raw share 150. Bob: stake 100, raw share 50, lifted to
-	// the 100-coin floor. The 50-coin lift is the only new money, and the audit
-	// row must account for it rather than let it vanish into the balances.
+	// Alice: stake 300, raw share 150, lifted to a 300 floor. Bob: stake 100,
+	// raw share 50, lifted to 100. The 200 coins of lift are the only new money,
+	// and the audit row must account for them rather than let them vanish.
 	var minted, poolDelta, topup, poolDraw int64
 	if err := s.DB().QueryRowContext(ctx, "SELECT minted,pool_delta,topup,pool_draw FROM settlement_aggregates WHERE market_id=?", "m1").Scan(&minted, &poolDelta, &topup, &poolDraw); err != nil {
 		t.Fatalf("aggregate: %v", err)
 	}
-	if topup != 50 || poolDraw != 0 || minted != 50 {
-		t.Fatalf("floor accounting: topup=%d pool_draw=%d minted=%d, want 50/0/50", topup, poolDraw, minted)
+	if topup != 200 || poolDraw != 0 || minted != 200 {
+		t.Fatalf("floor accounting: topup=%d pool_draw=%d minted=%d, want 200/0/200", topup, poolDraw, minted)
 	}
 	total := balance(t, s, "alice") + balance(t, s, "bob") + balance(t, s, "carol") + balance(t, s, "_market_pool")
 	if total != 3000+minted {
@@ -349,11 +349,11 @@ func TestSettlementDrawsFloorFromPoolBeforeMinting(t *testing.T) {
 	if err := s.DB().QueryRowContext(ctx, "SELECT minted,pool_draw FROM settlement_aggregates WHERE market_id=?", "m1").Scan(&minted, &poolDraw); err != nil {
 		t.Fatalf("aggregate: %v", err)
 	}
-	if minted != 0 || poolDraw != 50 {
-		t.Fatalf("minted=%d pool_draw=%d, want 0/50", minted, poolDraw)
+	if minted != 0 || poolDraw != 200 {
+		t.Fatalf("minted=%d pool_draw=%d, want 0/200", minted, poolDraw)
 	}
-	if got := balance(t, s, "_market_pool"); got != 450 {
-		t.Fatalf("pool balance = %d, want 450", got)
+	if got := balance(t, s, "_market_pool"); got != 300 {
+		t.Fatalf("pool balance = %d, want 300", got)
 	}
 	total := balance(t, s, "alice") + balance(t, s, "bob") + balance(t, s, "carol") + balance(t, s, "_market_pool")
 	if total != 3500 {

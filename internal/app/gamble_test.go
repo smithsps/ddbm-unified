@@ -65,7 +65,7 @@ func TestBetOverTheBalanceShowsTheBalance(t *testing.T) {
 	s.ensureWelcome(context.Background(), "alice")
 	balance, _ := s.Store.Balance(context.Background(), s.GuildID, "alice")
 	_, text, err := s.tryBet(context.Background(), "alice", id, "win", balance+1, "too-much")
-	if err != nil || !strings.Contains(text, "Pick a smaller amount, or use All in.") {
+	if err != nil || !strings.Contains(text, "Pick a smaller amount, or use Max bet.") {
 		t.Fatalf("%q %v", text, err)
 	}
 }
@@ -124,13 +124,53 @@ func TestQuickBetPlacesTheAmountAndUpdatesTheSlip(t *testing.T) {
 		t.Fatal(f.lastResponse)
 	}
 }
-func TestAllInBetsTheWholeBalance(t *testing.T) {
+func TestMaxBetBetsTheWholeBalanceBelowTheMatchCap(t *testing.T) {
 	s, f, _, _ := newService(t)
 	gambleMarket(t, s, "")
-	handle(t, s, slipClick(t, s, "quick", "win:all"))
+	handle(t, s, slipClick(t, s, "quick", "win:max"))
 	balance, _ := s.Store.Balance(context.Background(), s.GuildID, "alice")
 	if balance != 0 || !strings.Contains(f.lastReply(t), "Balance **0**") {
 		t.Fatal(balance, f.lastResponse)
+	}
+}
+func creditAlice(t *testing.T, s *Service, amount int64) {
+	t.Helper()
+	if err := s.ensureWelcome(context.Background(), "alice"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Store.Credit(context.Background(), domain.CreditRequest{GuildID: s.GuildID, UserID: "alice", Amount: amount, Kind: domain.EntryBetEscrow, Reference: "seed:alice", RequestKey: "seed:alice", Now: s.now()}); err != nil {
+		t.Fatal(err)
+	}
+}
+func TestMaxBetStopsAtTheMatchCap(t *testing.T) {
+	s, f, _, _ := newService(t)
+	gambleMarket(t, s, "")
+	creditAlice(t, s, 1000)
+	handle(t, s, slipClick(t, s, "quick", "win:max"))
+	balance, _ := s.Store.Balance(context.Background(), s.GuildID, "alice")
+	if balance != 500 || !strings.Contains(f.lastReply(t), "You have **1000** on Win") {
+		t.Fatal(balance, f.lastReply(t))
+	}
+}
+func TestMaxBetTopsAnExistingStakeUpToTheMatchCap(t *testing.T) {
+	s, f, _, _ := newService(t)
+	gambleMarket(t, s, "")
+	creditAlice(t, s, 1000)
+	handle(t, s, slipClick(t, s, "quick", "win:25"))
+	handle(t, s, slipClick(t, s, "quick", "win:max"))
+	if !strings.Contains(f.lastReply(t), "✅ 975 more on Win") || !strings.Contains(f.lastReply(t), "You have **1000** on Win") {
+		t.Fatal(f.lastReply(t))
+	}
+}
+func TestMaxBetAtTheMatchCapPlacesNothing(t *testing.T) {
+	s, f, _, _ := newService(t)
+	gambleMarket(t, s, "")
+	creditAlice(t, s, 1000)
+	handle(t, s, slipClick(t, s, "quick", "win:max"))
+	handle(t, s, slipClick(t, s, "quick", "win:max"))
+	balance, _ := s.Store.Balance(context.Background(), s.GuildID, "alice")
+	if balance != 500 || !strings.Contains(f.lastReply(t), "You're already at the 1000 max.") {
+		t.Fatal(balance, f.lastReply(t))
 	}
 }
 func TestRetriedQuickBetDoesNotChargeTwice(t *testing.T) {
@@ -170,7 +210,7 @@ func TestSlipShowsTheEstimatedPayout(t *testing.T) {
 func TestClaimingDailyFromTheSlipRefreshesTheBalance(t *testing.T) {
 	s, f, _, _ := newService(t)
 	gambleMarket(t, s, "")
-	handle(t, s, slipClick(t, s, "quick", "win:all"))
+	handle(t, s, slipClick(t, s, "quick", "win:max"))
 	handle(t, s, slipClick(t, s, "daily", "win"))
 	if !strings.Contains(f.lastReply(t), "🎁 +50 coins") || !strings.Contains(f.lastReply(t), "Balance **50**") {
 		t.Fatal(f.lastReply(t))
@@ -181,10 +221,10 @@ func TestClaimingDailyFromTheSlipRefreshesTheBalance(t *testing.T) {
 	}
 }
 
-func TestRetriedAllInUsesTheOriginalAmountAfterTheBalanceChanges(t *testing.T) {
+func TestRetriedMaxBetUsesTheOriginalAmountAfterTheBalanceChanges(t *testing.T) {
 	s, f, _, _ := newService(t)
 	gambleMarket(t, s, "")
-	in := slipClick(t, s, "quick", "win:all")
+	in := slipClick(t, s, "quick", "win:max")
 	handle(t, s, in)
 	first, _ := s.Store.Balance(context.Background(), s.GuildID, "alice")
 	handle(t, s, in)

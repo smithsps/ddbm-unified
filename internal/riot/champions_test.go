@@ -56,6 +56,41 @@ func TestIconURLBuildsTheDataDragonCDNPath(t *testing.T) {
 	}
 }
 
+func TestPositionRatesComeFromTheRatesURL(t *testing.T) {
+	server := championServer(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/rates.json" {
+			_, _ = w.Write([]byte(`{"data":{"62":{"TOP":{"playRate":3.5},"JUNGLE":{"playRate":1.5},"MIDDLE":{"playRate":0},"BOTTOM":{"playRate":0},"UTILITY":{"playRate":0}}}}`))
+			return
+		}
+		if !writeChampionData(w, r.URL.Path) {
+			http.NotFound(w, r)
+		}
+	})
+	c := NewChampions(time.Second, nil)
+	c.BaseURL = server.URL
+	c.RatesURL = server.URL + "/rates.json"
+	if rates, ok := c.PositionRates(context.Background(), 62); !ok || rates != [5]float64{3.5, 1.5, 0, 0, 0} {
+		t.Fatalf("rates = %v, %v", rates, ok)
+	}
+}
+
+func TestChampionNamesSurviveAPlayRateOutage(t *testing.T) {
+	server := championServer(t, func(w http.ResponseWriter, r *http.Request) {
+		if !writeChampionData(w, r.URL.Path) {
+			http.NotFound(w, r)
+		}
+	})
+	c := NewChampions(time.Second, nil)
+	c.BaseURL = server.URL
+	c.RatesURL = server.URL + "/rates.json"
+	if got := c.DisplayName(context.Background(), 62); got != "Wukong" {
+		t.Fatalf("DisplayName = %q", got)
+	}
+	if _, ok := c.PositionRates(context.Background(), 62); ok {
+		t.Fatal("rates reported without a rates source")
+	}
+}
+
 func TestIconBytesDownloadsThePNG(t *testing.T) {
 	png := []byte("not really a png")
 	server := championServer(t, func(w http.ResponseWriter, r *http.Request) {

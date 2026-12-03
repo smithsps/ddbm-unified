@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
+	"slices"
 	"strings"
 	"time"
 
@@ -134,6 +136,15 @@ func (p *RiotPoller) settleOne(ctx context.Context, tracked domain.RiotMarket) e
 		// The match exists but nobody we track played in it: that is a mis-
 		// attached game, not a late result, so it waits for the same timeout.
 		return p.rescheduleOrAbandon(ctx, tracked, "no tracked member played in the match Riot returned")
+	}
+	// The poller only notices a game is gone minutes after it ends, and the
+	// spectator never says who played where; the match record has both.
+	players := make([]domain.RiotParticipant, 0, len(match.Participants))
+	for _, mp := range match.Participants {
+		players = append(players, domain.RiotParticipant{ChampionID: mp.ChampionID, TeamID: mp.TeamID, Position: mp.Position})
+	}
+	if err := p.store().RecordRiotMatch(ctx, tracked.MarketID, match.EndedAt, players); err != nil {
+		return err
 	}
 	side := domain.SideLose
 	if won {
@@ -555,20 +566,26 @@ const (
 	laneSupport
 )
 
-// orderTeamByRole picks the highest-scoring one-to-one assignment of a
-// five-player team to the normal Top/Jungle/Mid/Bot/Support board order.
-// Spectator-v5 does not provide live positions, so this deliberately small
-// scorer uses the highly reliable Smite signal plus Data Dragon champion tags.
+// orderTeamByRole puts a five-player team in Top/Jungle/Mid/Bot/Support order.
+// A settled game uses the positions Riot recorded. A live one has none, since
+// Spectator-v5 does not expose them, so it takes the most probable one-to-one
+// assignment instead.
 func (s *Service) orderTeamByRole(ctx context.Context, team []domain.RiotParticipant) []domain.RiotParticipant {
-	if len(team) != 5 || s.Champions == nil {
+	if len(team) != 5 {
 		return team
 	}
-	bestScore := -1 << 30
+	if ordered, ok := byRecordedPosition(team); ok {
+		return ordered
+	}
+	if s.Champions == nil {
+		return team
+	}
+	bestScore := math.Inf(-1)
 	best := append([]domain.RiotParticipant(nil), team...)
 	used := make([]bool, len(team))
 	chosen := make([]domain.RiotParticipant, len(team))
-	var assign func(role, score int)
-	assign = func(role, score int) {
+	var assign func(role int, score float64)
+	assign = func(role int, score float64) {
 		if role == len(chosen) {
 			if score > bestScore {
 				bestScore = score
@@ -590,31 +607,72 @@ func (s *Service) orderTeamByRole(ctx context.Context, team []domain.RiotPartici
 	return best
 }
 
-func (s *Service) roleScore(ctx context.Context, participant domain.RiotParticipant, role int) int {
+// byRecordedPosition orders a team by the positions Riot recorded, when every
+// player has a distinct one.
+func byRecordedPosition(team []domain.RiotParticipant) ([]domain.RiotParticipant, bool) {
+	ordered := make([]domain.RiotParticipant, len(domain.Positions))
+	filled := 0
+	for _, participant := range team {
+		lane := slices.Index(domain.Positions[:], participant.Position)
+		if lane < 0 || ordered[lane].ChampionID != 0 {
+			return nil, false
+		}
+		ordered[lane] = participant
+		filled++
+	}
+	return ordered, filled == len(ordered)
+}
+
+// roleScore is the log-probability that a participant plays a role, so the
+// highest total is the most probable lineup rather than a sum of hunches.
+func (s *Service) roleScore(ctx context.Context, participant domain.RiotParticipant, role int) float64 {
 	if participant.Spell1ID == 11 || participant.Spell2ID == 11 { // Smite
 		if role == laneJungle {
-			return 100
+			return 0
 		}
-		return -100
+		return -50
 	}
-	score := 0
-	for _, tag := range s.Champions.Tags(ctx, participant.ChampionID) {
+	weights, ok := s.Champions.PositionRates(ctx, participant.ChampionID)
+	if !ok {
+		weights = tagWeights(s.Champions.Tags(ctx, participant.ChampionID))
+	}
+	var total float64
+	for _, w := range weights {
+		total += w
+	}
+	if total <= 0 {
+		return 0
+	}
+	// An off-meta pick is unlikely, not impossible: floor it so one odd
+	// champion cannot drag the whole team into a worse lineup.
+	return math.Log(max(weights[role]/total, 0.01))
+}
+
+// tagWeights is the fallback for a champion the play-rate data does not know
+// yet, such as one released since it was last updated.
+func tagWeights(tags []string) [5]float64 {
+	weights := [5]float64{1, 1, 1, 1, 1}
+	for _, tag := range tags {
+		var add [5]float64
 		switch tag {
 		case "Fighter":
-			score += []int{7, 5, 2, 1, 1}[role]
+			add = [5]float64{7, 5, 2, 1, 1}
 		case "Tank":
-			score += []int{6, 4, 1, 0, 5}[role]
+			add = [5]float64{6, 4, 1, 0, 5}
 		case "Mage":
-			score += []int{1, 1, 7, 2, 3}[role]
+			add = [5]float64{1, 1, 7, 2, 3}
 		case "Assassin":
-			score += []int{3, 5, 7, 0, 0}[role]
+			add = [5]float64{3, 5, 7, 0, 0}
 		case "Marksman":
-			score += []int{2, 1, 1, 8, 2}[role]
+			add = [5]float64{2, 1, 1, 8, 2}
 		case "Support":
-			score += []int{1, 1, 2, 2, 8}[role]
+			add = [5]float64{1, 1, 2, 2, 8}
+		}
+		for i := range weights {
+			weights[i] += add[i]
 		}
 	}
-	return score
+	return weights
 }
 
 func (s *Service) championCell(ctx context.Context, championID int) string {

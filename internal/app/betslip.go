@@ -50,6 +50,7 @@ func (s *Service) showSlip(ctx context.Context, in ports.Interaction, marketID, 
 			slip.Stake = b.Stake
 		}
 	}
+	slip.MaxBet = domain.MaxBet(balance, slip.Stake)
 	blocked, err := s.subjectCannotLose(ctx, m, in.User.ID, side)
 	if err != nil {
 		return err
@@ -83,11 +84,16 @@ func (s *Service) quickBet(ctx context.Context, in ports.Interaction, action dis
 		return s.betAndShowSlip(ctx, in, action.Identity.MarketID, side, original)
 	}
 	var amount int64
-	if raw == "all" {
+	if raw == "max" {
 		if err := s.ensureWelcome(ctx, in.User.ID); err != nil {
 			return err
 		}
-		amount, err = s.Store.Balance(ctx, s.GuildID, in.User.ID)
+		if amount, err = s.maxBet(ctx, in.User.ID, action.Identity.MarketID); err != nil {
+			return err
+		}
+		if amount <= 0 {
+			return s.showSlip(ctx, in, action.Identity.MarketID, side, fmt.Sprintf("You're already at the %d max.", domain.MatchCap))
+		}
 	} else {
 		amount, err = strconv.ParseInt(raw, 10, 64)
 		if amount != 25 && amount != 50 && amount != 100 {
@@ -98,6 +104,24 @@ func (s *Service) quickBet(ctx context.Context, in ports.Interaction, action dis
 		return err
 	}
 	return s.betAndShowSlip(ctx, in, action.Identity.MarketID, side, amount)
+}
+
+func (s *Service) maxBet(ctx context.Context, user, marketID string) (int64, error) {
+	balance, err := s.Store.Balance(ctx, s.GuildID, user)
+	if err != nil {
+		return 0, err
+	}
+	bettors, err := s.Store.MarketBettors(ctx, marketID)
+	if err != nil {
+		return 0, err
+	}
+	var stake int64
+	for _, b := range bettors {
+		if b.UserID == user {
+			stake = b.Stake
+		}
+	}
+	return domain.MaxBet(balance, stake), nil
 }
 
 func (s *Service) betAndShowSlip(ctx context.Context, in ports.Interaction, marketID, side string, amount int64) error {

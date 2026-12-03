@@ -92,6 +92,20 @@ func TestMatchResultAndRemakeDetection(t *testing.T) {
 	}
 }
 
+func TestMatchRecordsEachPlayersChampionAndPosition(t *testing.T) {
+	client := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(`{"metadata":{"matchId":"NA1_1"},"info":{"gameId":1,"platformId":"NA1","queueId":420,"gameDuration":1800,
+			"participants":[{"puuid":"p1","win":true,"teamId":100,"championId":222,"teamPosition":"BOTTOM"}]}}`))
+	})
+	match, err := client.Match(context.Background(), "NA1_1", "AMERICAS")
+	if err != nil {
+		t.Fatalf("match: %v", err)
+	}
+	if got := match.Participants[0]; got.ChampionID != 222 || got.Position != "BOTTOM" {
+		t.Fatalf("participant = %+v", got)
+	}
+}
+
 func TestShortGameIsARemake(t *testing.T) {
 	match := Match{DurationSeconds: 120, Participants: []MatchParticipant{{PUUID: "p1", Win: false}}}
 	if !match.Remake(5 * time.Minute) {

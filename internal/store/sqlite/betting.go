@@ -499,7 +499,7 @@ func (s *Store) MarketSummaries(ctx context.Context, guildID string, limit int) 
 	return out, rows.Err()
 }
 
-// BetRequestAmount recovers the original debit so replaying All in never uses a changed balance.
+// BetRequestAmount recovers the original debit so replaying Max bet never uses a changed balance.
 func (s *Store) BetRequestAmount(ctx context.Context, key string) (int64, bool, error) {
 	var amount int64
 	err := s.db.QueryRowContext(ctx, "SELECT -amount FROM coin_ledger WHERE request_key=?", key+":escrow").Scan(&amount)

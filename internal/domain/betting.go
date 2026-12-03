@@ -100,6 +100,15 @@ type Settlement struct {
 	Won              bool
 }
 
+// MatchCap is the most of a winning stake the house matches when the losing
+// pool is too thin to pay it.
+const MatchCap int64 = 1000
+
+// MaxBet tops a stake up to the match cap: coins past it earn no extra match.
+func MaxBet(balance, stake int64) int64 {
+	return max(min(balance, MatchCap-stake), 0)
+}
+
 // LegacyProfit returns profit, rather than the winner's total credit.
 func LegacyProfit(stake, winningPool, losingPool int64) (profit, cappedShare int64) {
 	if stake <= 0 || winningPool <= 0 {
@@ -112,8 +121,8 @@ func LegacyProfit(stake, winningPool, losingPool int64) (profit, cappedShare int
 	}
 	profit = cappedShare
 	floor := stake
-	if floor > 100 {
-		floor = 100
+	if floor > MatchCap {
+		floor = MatchCap
 	}
 	if profit < floor {
 		profit = floor

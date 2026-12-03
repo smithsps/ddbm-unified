@@ -79,6 +79,7 @@ func run(logger *slog.Logger) error {
 		service.RiotAPI = client
 		riotAdmin = app.AdminRiot{Service: service, API: client}
 		champions := riot.NewChampions(cfg.OutboundTimeout, logger)
+		champions.RatesURL = riot.MerakiRatesURL
 		service.Champions = champions
 		service.ChampionEmojis = &app.ChampionEmojis{Discord: rest, Champions: champions, Clock: service.Clock}
 		service.RoleEmojis = &app.RoleEmojis{Discord: rest, Clock: service.Clock}

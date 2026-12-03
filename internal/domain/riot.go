@@ -38,5 +38,12 @@ type RiotSubject struct {
 	TeamID, ChampionID                            int
 }
 
-// RiotParticipant is one player in a watched game, tracked or not.
-type RiotParticipant struct{ ChampionID, TeamID, Spell1ID, Spell2ID int }
+// RiotParticipant is one player in a watched game, tracked or not. Position
+// is Match-v5's teamPosition, known only once the game has been settled.
+type RiotParticipant struct {
+	ChampionID, TeamID, Spell1ID, Spell2ID int
+	Position                               string
+}
+
+// Positions are Match-v5's teamPosition values in board order, Top to Support.
+var Positions = [5]string{"TOP", "JUNGLE", "MIDDLE", "BOTTOM", "UTILITY"}

@@ -71,9 +71,11 @@ type Match struct {
 }
 
 type MatchParticipant struct {
-	PUUID  string
-	Win    bool
-	TeamID int
+	PUUID              string
+	Win                bool
+	TeamID, ChampionID int
+	// Position is Riot's teamPosition; empty in modes without lanes.
+	Position string
 }
 
 // Result reports the outcome for one participant, and whether they were in it.

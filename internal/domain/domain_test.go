@@ -46,6 +46,24 @@ func TestLegacyProfitAndAudit(t *testing.T) {
 	}
 }
 
+func TestAThinLosingPoolStillMatchesAStakeUpToTheCap(t *testing.T) {
+	if p, _ := LegacyProfit(1000, 1000, 1); p != 1000 {
+		t.Fatalf("at cap: %d", p)
+	}
+	if p, _ := LegacyProfit(5000, 5000, 1); p != MatchCap {
+		t.Fatalf("over cap: %d", p)
+	}
+}
+func TestMaxBetTopsTheStakeUpToTheCapWithinTheBalance(t *testing.T) {
+	for _, c := range []struct{ balance, stake, want int64 }{
+		{500, 0, 500}, {5000, 0, 1000}, {5000, 300, 700}, {200, 300, 200}, {5000, 1000, 0}, {5000, 1200, 0},
+	} {
+		if got := MaxBet(c.balance, c.stake); got != c.want {
+			t.Errorf("MaxBet(%d, %d) = %d, want %d", c.balance, c.stake, got, c.want)
+		}
+	}
+}
+
 func TestWindowStartHonoursAConfiguredResetHour(t *testing.T) {
 	// 10:30 UTC is yesterday's day while the economy turns over at 11:00.
 	before := time.Date(2026, 9, 2, 10, 30, 0, 0, time.UTC)
