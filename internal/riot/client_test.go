@@ -103,17 +103,27 @@ func TestShortGameIsARemake(t *testing.T) {
 }
 
 func TestRateLimitBlocksFurtherCallsUntilRetryAfter(t *testing.T) {
+	testKeyRateLimitBlocksFurtherCalls(t, "application")
+}
+
+func TestAMethodRateLimitAlsoBlocksEveryCall(t *testing.T) {
+	testKeyRateLimitBlocksFurtherCalls(t, "method")
+}
+
+func testKeyRateLimitBlocksFurtherCalls(t *testing.T, limitType string) {
+	t.Helper()
 	calls := 0
 	client := testClient(t, func(w http.ResponseWriter, r *http.Request) {
 		calls++
 		w.Header().Set("Retry-After", "30")
+		w.Header().Set("X-Rate-Limit-Type", limitType)
 		w.WriteHeader(http.StatusTooManyRequests)
 	})
 	now := time.Date(2026, 9, 2, 12, 0, 0, 0, time.UTC)
 	client.Clock = func() time.Time { return now }
 	var limit RateLimitError
 	_, err := client.ActiveGame(context.Background(), "p1", "NA1")
-	if !errors.As(err, &limit) || limit.RetryAfter != 30*time.Second {
+	if !errors.As(err, &limit) || limit.RetryAfter != 30*time.Second || limit.Type != limitType || !limit.KeyLimit() {
 		t.Fatalf("first error = %v", err)
 	}
 	if !errors.Is(err, ErrRateLimited) {
@@ -144,5 +154,98 @@ func TestRegionalRoute(t *testing.T) {
 	}
 	if got := RegionalRoute("nowhere"); got != "" {
 		t.Fatalf("unknown platform route = %q, want empty", got)
+	}
+}
+
+// Advancing the injected clock lets retries exercise the real block without
+// spending wall-clock time waiting for Riot's window.
+func recordRateLimitWaits(client *Client) (*time.Time, *[]time.Duration) {
+	now := time.Date(2026, 9, 2, 12, 0, 0, 0, time.UTC)
+	waits := []time.Duration{}
+	client.Clock = func() time.Time { return now }
+	client.sleep = func(ctx context.Context, d time.Duration) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		waits = append(waits, d)
+		now = now.Add(d)
+		return nil
+	}
+	return &now, &waits
+}
+
+func TestAServiceRateLimitIsRetriedAfterRetryAfter(t *testing.T) {
+	calls := 0
+	client := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		if calls == 1 {
+			w.Header().Set("Retry-After", "5")
+			w.Header().Set("X-Rate-Limit-Type", "SERVER")
+			w.WriteHeader(http.StatusTooManyRequests)
+			return
+		}
+		w.Write([]byte(`{"gameId":123456,"platformId":"NA1","gameQueueConfigId":420}`))
+	})
+	_, waits := recordRateLimitWaits(client)
+	game, err := client.ActiveGame(context.Background(), "p1", "NA1")
+	if err != nil || game.MatchID != "NA1_123456" || calls != 2 {
+		t.Fatalf("game=%+v err=%v calls=%d", game, err, calls)
+	}
+	if len(*waits) != 1 || (*waits)[0] != 5*time.Second {
+		t.Fatalf("waits = %v, want [5s]", *waits)
+	}
+}
+
+func TestAnUnlabelledRateLimitIsTreatedAsRiotSide(t *testing.T) {
+	calls := 0
+	client := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		if calls == 1 {
+			w.WriteHeader(http.StatusTooManyRequests)
+			return
+		}
+		w.WriteHeader(http.StatusNotFound)
+	})
+	_, waits := recordRateLimitWaits(client)
+	_, err := client.ActiveGame(context.Background(), "p1", "NA1")
+	if !errors.Is(err, ErrNotFound) || calls != 2 {
+		t.Fatalf("error=%v calls=%d, want ErrNotFound and 2", err, calls)
+	}
+	if len(*waits) != 1 || (*waits)[0] != time.Second {
+		t.Fatalf("waits = %v, want [1s]", *waits)
+	}
+}
+
+func exhaustedServiceRateLimit(t *testing.T) (*Client, *time.Time, *int) {
+	t.Helper()
+	calls := 0
+	client := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		w.Header().Set("Retry-After", "5")
+		w.Header().Set("X-Rate-Limit-Type", "server")
+		w.WriteHeader(http.StatusTooManyRequests)
+	})
+	now, waits := recordRateLimitWaits(client)
+	_, err := client.ActiveGame(context.Background(), "p1", "NA1")
+	var limited RateLimitError
+	if !errors.Is(err, ErrRateLimited) || !errors.As(err, &limited) || limited.KeyLimit() || limited.Type != "server" || limited.RetryAfter != 5*time.Second {
+		t.Fatalf("error = %v, want Riot-side rate limit", err)
+	}
+	if calls != 3 || len(*waits) != 2 || (*waits)[0] != 5*time.Second || (*waits)[1] != 5*time.Second {
+		t.Fatalf("calls=%d waits=%v, want 3 calls and [5s 5s]", calls, *waits)
+	}
+	return client, now, &calls
+}
+
+func TestAServiceRateLimitGivesUpAfterTwoRetries(t *testing.T) {
+	exhaustedServiceRateLimit(t)
+}
+
+func TestAServiceRateLimitStillBlocksOtherCallsForRetryAfter(t *testing.T) {
+	client, now, calls := exhaustedServiceRateLimit(t)
+	*now = now.Add(4 * time.Second)
+	_, err := client.ActiveGame(context.Background(), "p2", "NA1")
+	if !errors.Is(err, ErrRateLimited) || *calls != 3 {
+		t.Fatalf("error=%v calls=%d, want local refusal after 3 requests", err, *calls)
 	}
 }

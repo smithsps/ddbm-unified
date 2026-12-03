@@ -16,9 +16,20 @@ var (
 )
 
 // RateLimitError carries Riot's retry delay and classifies with errors.Is.
-type RateLimitError struct{ RetryAfter time.Duration }
+type RateLimitError struct {
+	RetryAfter time.Duration
+	Type       string
+}
+
+// KeyLimit reports limits on our key, where retrying before the window resets
+// is pointless. Anything else is Riot's own throttling, which usually clears
+// within seconds.
+func (e RateLimitError) KeyLimit() bool { return e.Type == "application" || e.Type == "method" }
 
 func (e RateLimitError) Error() string {
+	if e.Type != "" {
+		return fmt.Sprintf("riot: rate limited (%s); retry after %s", e.Type, e.RetryAfter)
+	}
 	return fmt.Sprintf("riot: rate limited; retry after %s", e.RetryAfter)
 }
 

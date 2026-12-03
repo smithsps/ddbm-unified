@@ -292,15 +292,22 @@ func (p *RiotPoller) discover(ctx context.Context) error {
 		return fmt.Errorf("list due Riot accounts: %w", err)
 	}
 	var failures error
-	for _, account := range due {
+	for i, account := range due {
 		game, err := p.API.ActiveGame(ctx, account.PUUID, account.PlatformID)
 		var limited riot.RateLimitError
 		switch {
 		case errors.As(err, &limited):
-			if err := p.store().DeferRiotAccount(ctx, p.guild(), account.PUUID, now.Add(limited.RetryAfter)); err != nil {
-				failures = errors.Join(failures, err)
+			if limited.KeyLimit() {
+				p.log("Riot key rate limit (%s); pausing discovery for %s", limited.Type, limited.RetryAfter)
+				if err := p.store().DeferRiotAccount(ctx, p.guild(), account.PUUID, now.Add(limited.RetryAfter)); err != nil {
+					failures = errors.Join(failures, err)
+				}
+			} else {
+				p.log("Riot service rate limit; ended discovery after %d of %d accounts", i+1, len(due))
+				if err := p.store().RecordRiotPoll(ctx, p.guild(), account.PUUID, "rate limited", err.Error(), now, now.Add(p.DiscoveryInterval)); err != nil {
+					failures = errors.Join(failures, err)
+				}
 			}
-			// One rate limit applies to every account, so stop this pass.
 			return failures
 		case errors.Is(err, riot.ErrNotFound):
 			err = p.store().RecordRiotPoll(ctx, p.guild(), account.PUUID, "idle", "", now, now.Add(p.DiscoveryInterval))
@@ -314,6 +321,17 @@ func (p *RiotPoller) discover(ctx context.Context) error {
 		default:
 			if err := p.store().RecordRiotPoll(ctx, p.guild(), account.PUUID, "live", "", now, now.Add(p.DiscoveryInterval)); err != nil {
 				failures = errors.Join(failures, err)
+			}
+			listed := false
+			for _, participant := range game.Participants {
+				if participant.PUUID == account.PUUID {
+					listed = true
+					break
+				}
+			}
+			if !listed {
+				p.log("League game %s for %s does not list them (anonymous?); skipped", game.MatchID, accountName(account))
+				continue
 			}
 			if err := p.maybeOpenMarket(ctx, game, index); err != nil {
 				failures = errors.Join(failures, fmt.Errorf("open market for %s: %w", game.MatchID, err))

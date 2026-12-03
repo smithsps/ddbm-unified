@@ -36,6 +36,7 @@ type Client struct {
 	// pointed at a test server; leave it empty in production.
 	BaseURL string
 
+	sleep     func(ctx context.Context, d time.Duration) error
 	mu        sync.Mutex
 	nextAt    time.Time
 	blockedTo time.Time
@@ -234,19 +235,51 @@ func (c *Client) get(ctx context.Context, host, path string, params url.Values, 
 	if host == "" {
 		return fmt.Errorf("riot: unknown region for %s", path)
 	}
-	wait, err := c.reserve()
-	if err != nil {
-		return err
-	}
-	if wait > 0 {
-		timer := time.NewTimer(wait)
-		defer timer.Stop()
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-timer.C:
+	for attempt := 0; ; attempt++ {
+		wait, err := c.reserve()
+		if err != nil {
+			return err
+		}
+		if wait > 0 {
+			if err := c.wait(ctx, wait); err != nil {
+				return err
+			}
+		}
+		err = c.getAttempt(ctx, host, path, params, out)
+		var limited RateLimitError
+		if !errors.As(err, &limited) || limited.KeyLimit() || attempt == 2 {
+			return err
+		}
+		// Other calls can extend the block while this request is waiting.
+		for {
+			c.mu.Lock()
+			remaining := c.blockedTo.Sub(c.now())
+			c.mu.Unlock()
+			if remaining <= 0 {
+				break
+			}
+			if err := c.wait(ctx, remaining); err != nil {
+				return err
+			}
 		}
 	}
+}
+
+func (c *Client) wait(ctx context.Context, d time.Duration) error {
+	if c.sleep != nil {
+		return c.sleep(ctx, d)
+	}
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
+	}
+}
+
+func (c *Client) getAttempt(ctx context.Context, host, path string, params url.Values, out any) error {
 	endpoint := "https://" + host + path
 	if c.BaseURL != "" {
 		endpoint = strings.TrimRight(c.BaseURL, "/") + path
@@ -274,7 +307,7 @@ func (c *Client) get(ctx context.Context, host, path string, params url.Values, 
 	case response.StatusCode == http.StatusTooManyRequests:
 		retry := retryAfter(response.Header.Get("Retry-After"))
 		c.blockUntil(c.now().Add(retry))
-		return RateLimitError{RetryAfter: retry}
+		return RateLimitError{RetryAfter: retry, Type: strings.ToLower(response.Header.Get("X-Rate-Limit-Type"))}
 	case response.StatusCode >= 500:
 		return fmt.Errorf("riot: upstream returned %d", response.StatusCode)
 	case response.StatusCode != http.StatusOK:

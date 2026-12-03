@@ -1,8 +1,10 @@
 package app
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"log/slog"
 	"strings"
 	"sync"
 	"testing"
@@ -411,11 +413,11 @@ func TestAbandonedMarketShowsStatusOnItsBoardInsteadOfAnnouncing(t *testing.T) {
 	}
 }
 
-func TestRateLimitStopsThePassWithoutLosingWork(t *testing.T) {
+func TestAKeyRateLimitStopsThePassWithoutLosingWork(t *testing.T) {
 	poller, api, _, store, clock := newPoller(t)
 	ctx := context.Background()
 	linkAccount(t, store, clock, "alice-discord", "puuid-alice", "Alice")
-	api.setGameErr("puuid-alice", riot.RateLimitError{RetryAfter: 90 * time.Second})
+	api.setGameErr("puuid-alice", riot.RateLimitError{RetryAfter: 90 * time.Second, Type: "application"})
 	if err := poller.Tick(ctx); err != nil {
 		t.Fatalf("tick: %v", err)
 	}
@@ -531,5 +533,68 @@ func TestOnlyAdminsCanReplaceARiotLinkFromDiscord(t *testing.T) {
 	}
 	if reply := fake.lastReply(t); !strings.Contains(reply, "Only configured admins") {
 		t.Fatalf("reply = %q", reply)
+	}
+}
+
+func TestARiotSideRateLimitShowsOnTheAccount(t *testing.T) {
+	poller, api, _, store, clock := newPoller(t)
+	ctx := context.Background()
+	linkAccount(t, store, clock, "alice-discord", "puuid-alice", "Alice")
+	api.setGameErr("puuid-alice", riot.RateLimitError{RetryAfter: 5 * time.Second, Type: "server"})
+	if err := poller.Tick(ctx); err != nil {
+		t.Fatalf("tick: %v", err)
+	}
+	accounts, err := store.ListRiotAccounts(ctx, testGuild)
+	if err != nil || len(accounts) != 1 {
+		t.Fatalf("accounts=%+v err=%v", accounts, err)
+	}
+	if accounts[0].SpectatorStatus != "rate limited" || accounts[0].LastError != "riot: rate limited (server); retry after 5s" {
+		t.Fatalf("account = %+v", accounts[0])
+	}
+}
+
+func TestARiotSideRateLimitMovesTheAccountToTheBackOfTheQueue(t *testing.T) {
+	poller, api, _, store, clock := newPoller(t)
+	ctx := context.Background()
+	linkAccount(t, store, clock, "alice-discord", "puuid-alice", "Alice")
+	linkAccount(t, store, clock, "bob-discord", "puuid-bob", "Bob")
+	due, err := store.DueRiotAccounts(ctx, testGuild, clock.Now(), 10)
+	if err != nil || len(due) != 2 {
+		t.Fatalf("due=%+v err=%v", due, err)
+	}
+	first, second := due[0].PUUID, due[1].PUUID
+	api.setGameErr(first, riot.RateLimitError{RetryAfter: 5 * time.Second, Type: "server"})
+	if err := poller.Tick(ctx); err != nil {
+		t.Fatalf("tick: %v", err)
+	}
+	if api.calls != 1 {
+		t.Fatalf("polled %d accounts, want 1", api.calls)
+	}
+	clock.advance(poller.DiscoveryInterval)
+	due, err = store.DueRiotAccounts(ctx, testGuild, clock.Now(), 10)
+	if err != nil || len(due) != 2 || due[0].PUUID != second || due[1].PUUID != first {
+		t.Fatalf("due=%+v err=%v, want %s before %s", due, err, second, first)
+	}
+}
+
+func TestAGameThatHidesTheWatchedPlayerIsSkippedAndLogged(t *testing.T) {
+	poller, api, fake, store, clock := newPoller(t)
+	ctx := context.Background()
+	var logs bytes.Buffer
+	poller.Service.Logger = slog.New(slog.NewTextHandler(&logs, nil))
+	linkAccount(t, store, clock, "alice-discord", "puuid-alice", "Alice")
+	api.setGame("puuid-alice", liveGame(clock.Now(), 420,
+		riot.LiveParticipant{TeamID: 100}, riot.LiveParticipant{TeamID: 200}))
+	if err := poller.Tick(ctx); err != nil {
+		t.Fatalf("tick: %v", err)
+	}
+	if _, err := store.GetMarket(ctx, testGuild, "lol-"+liveMatchID); !errors.Is(err, domain.ErrNotFound) {
+		t.Fatalf("a market was opened anyway (err=%v)", err)
+	}
+	if fake.created != 0 {
+		t.Fatalf("posted %d boards, want 0", fake.created)
+	}
+	if !strings.Contains(logs.String(), "League game "+liveMatchID+" for Alice does not list them (anonymous?); skipped") {
+		t.Fatalf("missing anonymous-player log: %s", logs.String())
 	}
 }
