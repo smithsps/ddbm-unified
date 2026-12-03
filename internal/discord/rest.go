@@ -525,7 +525,7 @@ func (r *REST) CreateVoiceRoom(ctx context.Context, spec ports.VoiceRoomSpec) (s
 		return "", discordError(err)
 	}
 	botAllow := int64(discordgo.PermissionViewChannel | discordgo.PermissionVoiceConnect | discordgo.PermissionManageChannels | discordgo.PermissionManageRoles)
-	ownerAllow := int64(discordgo.PermissionViewChannel|discordgo.PermissionVoiceConnect|discordgo.PermissionManageChannels|discordgo.PermissionVoiceMoveMembers) | permissionSetVoiceChannelStatus
+	ownerAllow := int64(discordgo.PermissionViewChannel|discordgo.PermissionVoiceConnect|discordgo.PermissionManageChannels|discordgo.PermissionVoiceMoveMembers|discordgo.PermissionVoiceMuteMembers) | permissionSetVoiceChannelStatus
 	for _, target := range []struct {
 		id    string
 		allow int64

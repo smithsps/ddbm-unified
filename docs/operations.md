@@ -296,8 +296,9 @@ one.
 ## Voice rooms
 
 Use `/admin voice category channel:<category>` to enable `/room create`. The bot
-needs Manage Channels, Manage Roles, and Move Members in that category. Room owners
-can change visibility and invite members with `/room visibility` and `/room invite`.
+needs Manage Channels, Manage Roles, Move Members, and Mute Members in that category.
+Room owners can mute members in their room, and change visibility and invite members
+with `/room visibility` and `/room invite`.
 Locking assumes the category grants access through `@everyone`, rather than a member role.
 
 Use `/admin voice hub channel:<voice channel>` after setting the category. The bot
